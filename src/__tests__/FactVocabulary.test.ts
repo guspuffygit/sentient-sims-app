@@ -252,6 +252,20 @@ describe('relationship words', () => {
     expect(words).toEqual(['a good friend', 'romantic', 'married', 'enemies']);
   });
 
+  it('never calls a broken engagement engaged', () => {
+    const words = relationshipWords({
+      hasMet: true,
+      friendship: 60,
+      romance: 0,
+      bits: ['romantic-Broken_Up_Engaged'],
+    });
+    expect(words).toEqual(['a good friend', 'a broken engagement']);
+    expect(relationshipWords({ hasMet: true, friendship: 60, bits: ['romantic-Engaged'] })).toEqual([
+      'a good friend',
+      'engaged',
+    ]);
+  });
+
   it('says a stranger is a stranger and nothing else', () => {
     expect(relationshipWords({ hasMet: false, friendship: 90 })).toEqual(['a stranger — chat to break the ice']);
   });

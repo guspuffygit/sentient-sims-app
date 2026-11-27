@@ -13,6 +13,10 @@ export function prettyBit(bit: string): string | undefined {
   if (lowered.includes('socialcontext')) {
     return undefined;
   }
+  // romantic-Broken_Up_Engaged holds the word "engaged" and means the opposite
+  if (lowered.includes('broken_up_engaged')) {
+    return 'a broken engagement';
+  }
   for (const word of ['married', 'engaged', 'enem', 'unfaithful', 'awkward']) {
     if (lowered.includes(word)) {
       return word === 'enem' ? 'enemies' : word;
