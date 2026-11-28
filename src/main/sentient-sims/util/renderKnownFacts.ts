@@ -520,17 +520,28 @@ export function renderKnownFacts(input: RenderKnownFactsInput): string {
     return '';
   }
 
-  // Trim from the end: self facts matter most and hearsay least, and the sections are
-  // already in that order.
+  // The lines are in priority order: self facts first, hearsay last. A line that does not
+  // fit is left out alone and the shorter ones after it still get in. A heading is paid for
+  // and written with the first of its lines that fits, so no section is left empty.
   const maxChars = input.maxChars ?? DEFAULT_FACTS_MAX_CHARS;
   const kept: string[] = [];
   let used = 0;
+  let heading: string | undefined;
   for (const line of lines) {
-    if (used + line.length + 1 > maxChars) {
-      break;
+    if (!line.startsWith('- ')) {
+      heading = line;
+      continue;
+    }
+    const cost = line.length + 1 + (heading ? heading.length + 1 : 0);
+    if (used + cost > maxChars) {
+      continue;
+    }
+    if (heading) {
+      kept.push(heading);
+      heading = undefined;
     }
     kept.push(line);
-    used += line.length + 1;
+    used += cost;
   }
   if (kept.length === 0) {
     return '';

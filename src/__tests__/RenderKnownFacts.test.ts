@@ -229,6 +229,30 @@ describe('renderKnownFacts', () => {
     expect(block).toContain('People in your life:');
   });
 
+  it('leaves out one note that is too long and keeps the lines after it', () => {
+    const lifePeople = [
+      { simId: '500', name: 'Liberty Lee', facts: [], relationship: { hasMet: true, friendship: 50 } },
+    ];
+    const longNote = fact(FactPredicate.NOTE, 'a very long note the player wrote '.repeat(80));
+    const block = render({ selfFacts: [...summerFacts, longNote], lifePeople });
+    expect(block).not.toContain('a very long note');
+    expect(block).toContain('your personality: Cheerful');
+    expect(block).toContain('People in your life:');
+    expect(block).toContain('- Liberty Lee');
+    expect(block.length).toBeLessThanOrEqual(DEFAULT_FACTS_MAX_CHARS + '<KNOWN_FACTS>\n\n</KNOWN_FACTS>'.length);
+  });
+
+  it('writes no heading for a section with no line that fits', () => {
+    const lifePeople = [
+      { simId: '500', name: 'Liberty Lee', facts: [], relationship: { hasMet: true, friendship: 50 } },
+    ];
+    // Room for everything about Summer and the next heading, not for the line under it
+    const aboutHer = render().split('\n').slice(1, -1).join('\n').length + 1;
+    const block = render({ lifePeople, maxChars: aboutHer + 'People in your life:'.length + 5 });
+    expect(block).toContain('your personality: Cheerful');
+    expect(block).not.toContain('People in your life:');
+  });
+
   it('returns nothing at all when there is nothing to say', () => {
     expect(renderKnownFacts({ selfFacts: [], people: [], told: [], names })).toBe('');
   });
