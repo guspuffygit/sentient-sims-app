@@ -4,6 +4,7 @@ import log from 'electron-log';
 import { SettingsEnum } from './models/SettingsEnum';
 import {
   LineRevealInput,
+  LineRevealUpdateInput,
   notifySettingChanged,
   sendSceneLineEndedToMod,
   sendSceneLineRevealUpdateToMod,
@@ -97,10 +98,7 @@ export default function ipcHandlers(ctx: ApiContext, voiceInput: VoiceInputServi
   // before ElevenLabs has timed all of it)
   ipcMain.on(
     'scene-line-reveal-update',
-    (
-      _event: IpcMainEvent,
-      line: DialogueLine & { sceneId?: string; reveal: Pick<LineRevealInput, 'charMs' | 'wordMs' | 'partial'> },
-    ) => {
+    (_event: IpcMainEvent, line: DialogueLine & { sceneId?: string; reveal: LineRevealUpdateInput }) => {
       sendSceneLineRevealUpdateToMod(line);
     },
   );

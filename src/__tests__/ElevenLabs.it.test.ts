@@ -5,8 +5,11 @@ import {
   elevenLabsLineText,
   ndjsonTimestampChunks,
   parseTimestampsJson,
+  timestampChunkAudio,
   usesDialogueEndpoint,
 } from 'main/sentient-sims/clients/ElevenLabsTTSRequest';
+import { streamedReveal } from 'renderer/voice/streamedReveal';
+import { LineRevealUpdate } from 'renderer/voice/TTSHook';
 import {
   alignmentToCharMs,
   emptyAlignment,
@@ -269,6 +272,68 @@ describe('ElevenLabsIT', () => {
     // the time base is settled by mergeChunkAlignment: strictly forward across chunks
     expect(words.word_ms.every((t, i) => i === 0 || t >= words.word_ms[i - 1])).toBe(true);
     log.info(`[IT] streamed v3 chunks=${timed.chunks} word_ms=${JSON.stringify(words.word_ms)}`);
+  });
+
+  // The path a scene's first line takes: the audio goes to the player piece by piece while
+  // the timing grows, and the line's timing is closed exactly once
+  it.skipIf(!apiKey)('hands a streamed v4 line to the player and closes its timing once', async () => {
+    const line = 'Been fishing here for years, and I will keep coming back until the lake runs dry.';
+    const model = ElevenLabsSpeechModel.ELEVEN_V4;
+    const sent = elevenLabsLineText({ speaker: 'Ricky', text: line, deliveryNote: 'nervous' }, model);
+    const { url, headers, body } = buildElevenLabsDialogueRequest({
+      text: sent,
+      voiceId: defaultElevenLabsTTSSettings.voice,
+      endpoint: defaultElevenLabsEndpoint,
+      apiKey: apiKey as string,
+      settings: { ...defaultElevenLabsTTSSettings, model },
+      stream: true,
+      timestamps: true,
+    });
+    const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
+    if (!response.ok) {
+      throw new Error(`ElevenLabs returned ${response.status}: ${await response.text()}`);
+    }
+
+    const acc = emptyAlignment();
+    const timing = streamedReveal();
+    const sentToMod: LineRevealUpdate[] = [];
+    const report = (final: boolean) => {
+      const update = timing.report(alignmentToCharMs(acc, sent, line), final, true);
+      if (update) sentToMod.push(update);
+    };
+    let chunks = 0;
+    let withoutAudio = 0;
+    const reader = timestampChunkAudio(
+      (response.body as ReadableStream<Uint8Array>).pipeThrough(ndjsonTimestampChunks()),
+      (chunk) => {
+        chunks += 1;
+        if (chunk.bytes.length === 0) withoutAudio += 1;
+        if (chunk.alignment) mergeChunkAlignment(acc, chunk.alignment);
+        report(false);
+      },
+      () => {
+        report(true);
+      },
+    ).getReader();
+
+    let bytes = 0;
+    let first: LineRevealUpdate | null | undefined;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.length;
+      // The player starts on the first piece of audio
+      if (first === undefined) first = timing.start();
+    }
+    const atLineEnd = timing.end();
+    if (atLineEnd) sentToMod.push(atLineEnd);
+
+    expect(bytes).toBeGreaterThan(0);
+    expect(first).toBeTruthy();
+    const closings = [first, ...sentToMod].filter((update) => update && !update.partial) as LineRevealUpdate[];
+    expect(closings).toHaveLength(1);
+    expect(wordStartsMs(line, closings[0].charMs).partial).toBe(false);
+    log.info(`[IT] streamed v4 chunks=${chunks} without audio=${withoutAudio} updates=${sentToMod.length}`);
   });
 
   // The catalog hardcodes voice ids; this catches ElevenLabs dropping one entirely.

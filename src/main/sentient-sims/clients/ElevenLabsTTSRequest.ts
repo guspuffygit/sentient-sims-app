@@ -255,3 +255,39 @@ export function ndjsonTimestampChunks(): TransformStream<Uint8Array, ElevenLabsT
     },
   });
 }
+
+/**
+ * The audio bytes of a streamed with-timestamps body, for the player. `onChunk` hears
+ * every chunk after its bytes are handed over, `onDone` the end of the stream. A chunk
+ * can carry timing and no audio; the pull then reads on until it has bytes or the end,
+ * because a pull that hands the player nothing is not asked again and the line would
+ * never finish.
+ */
+export function timestampChunkAudio(
+  chunks: ReadableStream<ElevenLabsTimestampChunk>,
+  onChunk: (chunk: ElevenLabsTimestampChunk) => void,
+  onDone: () => void,
+): ReadableStream<Uint8Array> {
+  const reader = chunks.getReader();
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      let handedOver = false;
+      while (!handedOver) {
+        const { done, value } = await reader.read();
+        if (done) {
+          controller.close();
+          onDone();
+          return;
+        }
+        if (value.bytes.length > 0) {
+          controller.enqueue(value.bytes);
+          handedOver = true;
+        }
+        onChunk(value);
+      }
+    },
+    cancel(reason) {
+      reader.cancel(reason).catch(() => {});
+    },
+  });
+}

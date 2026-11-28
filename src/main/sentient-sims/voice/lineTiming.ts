@@ -21,7 +21,8 @@ export type WordTiming = {
   // Start of each word in ms from playback start, one per word of the text (a prefix
   // when partial), never decreasing
   word_ms: number[];
-  // True while the times cover only the first words (a line still streaming in)
+  // True when the times stop before the last word. Coverage only: whether more timing
+  // will follow is the reveal's own `partial` (util/notifyRenderer.ts)
   partial: boolean;
 };
 
@@ -157,6 +158,18 @@ export function wordStartsMs(text: string, charMs: number[]): WordTiming {
     word_ms.push(Math.round(floor));
   }
   return { word_ms, partial: word_ms.length < spans.length };
+}
+
+/**
+ * Word times that are final but stop short of the last word (the API timed fewer
+ * characters than the line has): the untimed words take the last known time, 0 when
+ * there is none, so every word of the text has an entry and none stays hidden.
+ */
+export function completeWordTimes(text: string, wordMs: number[]): number[] {
+  const count = wordSpans(text).length;
+  if (wordMs.length >= count) return wordMs;
+  const last = wordMs.length ? wordMs[wordMs.length - 1] : 0;
+  return [...wordMs, ...new Array<number>(count - wordMs.length).fill(last)];
 }
 
 /**

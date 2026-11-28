@@ -15,6 +15,7 @@ import {
   elevenLabsLineText,
   ndjsonTimestampChunks,
   parseTimestampsJson,
+  timestampChunkAudio,
   usesDialogueEndpoint,
 } from 'main/sentient-sims/clients/ElevenLabsTTSRequest';
 import { elevenLabsErrorMessage } from 'main/sentient-sims/clients/ElevenLabsError';
@@ -28,7 +29,8 @@ import {
 } from 'main/sentient-sims/voice/lineTiming';
 import { AudioPlaybackHandle, PlaybackOptions, playAudioStream, playAudioUrl } from './audioPlayback';
 import { pacedDelay } from './playbackClock';
-import { LineReveal, SpeakOptions, TTSHook } from './TTSHook';
+import { streamedReveal } from './streamedReveal';
+import { LineReveal, LineRevealUpdate, SpeakOptions, TTSHook } from './TTSHook';
 
 type LineContext = { previousText?: string; nextText?: string };
 
@@ -37,8 +39,8 @@ type LineContext = { previousText?: string; nextText?: string };
 type LineAudio = { url: string; charMs: number[] | null };
 
 // A streamed line with timestamps: the audio bytes to play and the alignment as it grows.
-// onTiming fires after every chunk with the codepoint times so far (null until the
-// alignment lines up with the text) and once more with final = true at the end.
+// onTiming fires after every chunk with the codepoint times so far (null from the chunk
+// where the alignment stops matching the text) and once more with final = true at the end.
 type TimedStream = {
   bytes: ReadableStream<Uint8Array>;
   onTiming: (listener: (charMs: number[] | null, final: boolean) => void) => void;
@@ -172,7 +174,6 @@ export function useElevenLabsTTS(): TTSHook {
         throw new Error(elevenLabsErrorMessage(response.status, await response.text().catch(() => '')));
       }
 
-      const reader = response.body.pipeThrough(ndjsonTimestampChunks()).getReader();
       const acc: ElevenLabsAlignment = emptyAlignment();
       let listener: ((charMs: number[] | null, final: boolean) => void) | undefined;
       let chunks = 0;
@@ -185,27 +186,19 @@ export function useElevenLabsTTS(): TTSHook {
         }
         listener?.(charMs, final);
       };
-      const bytes = new ReadableStream<Uint8Array>({
-        async pull(controller) {
-          const { done, value } = await reader.read();
-          if (done) {
-            controller.close();
-            report(true);
-            return;
-          }
+      const bytes = timestampChunkAudio(
+        response.body.pipeThrough(ndjsonTimestampChunks()),
+        (chunk) => {
           chunks += 1;
-          if (value.alignment) {
-            mergeChunkAlignment(acc, value.alignment);
-          }
-          if (value.bytes.length > 0) {
-            controller.enqueue(value.bytes);
+          if (chunk.alignment) {
+            mergeChunkAlignment(acc, chunk.alignment);
           }
           report(false);
         },
-        cancel(reason) {
-          reader.cancel(reason).catch(() => {});
+        () => {
+          report(true);
         },
-      });
+      );
       return {
         bytes,
         onTiming: (next) => {
@@ -268,7 +261,7 @@ export function useElevenLabsTTS(): TTSHook {
       onLineStart?: (line: DialogueLine, voiced: boolean, reveal?: LineReveal) => void,
       onLineEnd?: (line: DialogueLine) => void,
       shouldContinue?: (nextIndex: number, entries: DialogueLine[]) => boolean,
-      onLineRevealUpdate?: (line: DialogueLine, reveal: Pick<LineReveal, 'charMs' | 'wordMs' | 'partial'>) => void,
+      onLineRevealUpdate?: (line: DialogueLine, reveal: LineRevealUpdate) => void,
     ): Promise<void> => {
       setError(undefined);
       playSessionRef.current += 1;
@@ -310,8 +303,9 @@ export function useElevenLabsTTS(): TTSHook {
       };
 
       // Streams a line with timestamps: the subtitle starts with the words timed so far
-      // (partial) and grows as chunks arrive, then settles on the final list. Returns
-      // false when the timestamps stream could not be opened (the caller falls back).
+      // (partial) and grows as chunks arrive, then is closed once, at the stream's end or
+      // the line's, whichever comes first. Returns false when the timestamps stream could
+      // not be opened (the caller falls back).
       const playTimedStream = async (line: DialogueLine, index: number): Promise<boolean> => {
         let timed: TimedStream;
         try {
@@ -326,23 +320,14 @@ export function useElevenLabsTTS(): TTSHook {
           timed.bytes.cancel().catch(() => {});
           return true;
         }
-        let latest: number[] | null = null;
-        let latestFinal = false;
+        const timing = streamedReveal();
         // An object, not a bare boolean: the flag is set inside the onStart callback and
         // read after, which TS's flow analysis would otherwise fold to "never started"
         const state = { started: false };
-        const reveal = (charMs: number[], final: boolean): LineReveal => ({
-          charMs,
-          partial: !final,
-          startedAtMs: 0,
-          rate: 1,
-          source: 'elevenlabs',
-        });
         timed.onTiming((charMs, final) => {
-          latest = charMs;
-          latestFinal = final;
-          if (state.started && charMs && playSessionRef.current === session) {
-            onLineRevealUpdate?.(line, { charMs, partial: !final });
+          const update = timing.report(charMs, final, playSessionRef.current === session);
+          if (update) {
+            onLineRevealUpdate?.(line, update);
           }
         });
         try {
@@ -350,15 +335,14 @@ export function useElevenLabsTTS(): TTSHook {
             followsClock: line.followsClock,
             onStart: (start) => {
               state.started = true;
-              if (latest) {
-                onLineStart?.(line, true, {
-                  ...reveal(latest, latestFinal),
-                  startedAtMs: start.startedAtMs,
-                  rate: start.rate,
-                });
-              } else {
-                onLineStart?.(line, true);
-              }
+              const first = timing.start();
+              onLineStart?.(
+                line,
+                true,
+                first
+                  ? { ...first, startedAtMs: start.startedAtMs, rate: start.rate, source: 'elevenlabs' }
+                  : undefined,
+              );
             },
           });
         } finally {
@@ -366,6 +350,10 @@ export function useElevenLabsTTS(): TTSHook {
             // The stream never played (an error before the first sample): the subtitle
             // still shows, unvoiced
             onLineStart?.(line, false);
+          }
+          const closing = timing.end();
+          if (closing) {
+            onLineRevealUpdate?.(line, closing);
           }
           onLineEnd?.(line);
         }

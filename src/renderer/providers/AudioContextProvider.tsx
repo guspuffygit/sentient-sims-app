@@ -6,7 +6,7 @@ import { sceneChunkGapMs, sceneLineGapMs, sceneLineReadingHoldMs } from 'main/se
 import { useElevenLabsTTS } from 'renderer/voice/useElevenLabsTTS';
 import { useKokoroTTS } from 'renderer/voice/useKokoroTTS';
 import { useSentientSimsTTS } from 'renderer/voice/useSentientSimsTTS';
-import { LineReveal, SpeakOptions } from 'renderer/voice/TTSHook';
+import { LineReveal, LineRevealUpdate, SpeakOptions } from 'renderer/voice/TTSHook';
 import { pacedDelay, setClockState, waitWhileUserPaused } from 'renderer/voice/playbackClock';
 import { insertScene, mayStartEntry, SceneStopMark, shouldYieldTo } from 'renderer/voice/sceneQueue';
 import { useAISettings } from './AISettingsProvider';
@@ -151,7 +151,7 @@ export function AudioContextProvider({ children }: AudioContextProviderProps) {
         : undefined;
       // A streamed line's timing grows after its start: the mod extends the reveal
       const notifyLineRevealUpdate = paced
-        ? (line: DialogueLine, reveal: Pick<LineReveal, 'charMs' | 'wordMs' | 'partial'>) => {
+        ? (line: DialogueLine, reveal: LineRevealUpdate) => {
             if (line.skipSceneLine) return;
             window.electron.notifySceneLineRevealUpdate({
               speaker: line.speaker,

@@ -189,12 +189,13 @@ const electronHandler = {
   }) => {
     ipcRenderer.send('scene-line-shown', line);
   },
-  // More of a streamed line's word times, after its scene_line went out partial
+  // More of a streamed line's timing after its scene_line went out partial; the last
+  // one has partial false
   notifySceneLineRevealUpdate: (line: {
     speaker: string;
     text: string;
     sceneId?: string;
-    reveal: { charMs?: number[]; wordMs?: number[]; partial: boolean };
+    reveal: { charMs: number[]; partial: boolean };
   }) => {
     ipcRenderer.send('scene-line-reveal-update', line);
   },

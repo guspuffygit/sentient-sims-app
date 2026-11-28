@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   alignmentToCharMs,
   codepoints,
+  completeWordTimes,
   decodeBase64,
   ElevenLabsAlignment,
   emptyAlignment,
@@ -121,6 +122,20 @@ describe('wordStartsMs', () => {
     const neutral = 'a ‹b› c';
     const charMs = [0, 100, 200, 300, 400, 500, 600];
     expect(wordStartsMs(neutral, charMs)).toEqual(wordStartsMs(original, charMs));
+  });
+});
+
+describe('completeWordTimes', () => {
+  it('gives the untimed words the last known time', () => {
+    expect(completeWordTimes('one two three four', [0, 400])).toEqual([0, 400, 400, 400]);
+  });
+
+  it('shows every word at once when nothing was timed', () => {
+    expect(completeWordTimes('one two', [])).toEqual([0, 0]);
+  });
+
+  it('leaves a full list as it is', () => {
+    expect(completeWordTimes('one two three', [0, 400, 800])).toEqual([0, 400, 800]);
   });
 });
 

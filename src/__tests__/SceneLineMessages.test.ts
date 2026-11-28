@@ -146,6 +146,38 @@ describe('scene messages to the mod', () => {
       expect(sent()).toMatchObject({ reveal: { word_ms: [0, 400], partial: true } });
     });
 
+    it('keeps a streamed line open until the renderer says no more is coming', () => {
+      // Every word is timed already, but the stream has not ended
+      sendSceneLineToMod({
+        speaker: 'Bella Goth',
+        text: 'one two three',
+        reveal: { charMs, partial: true, startedAtMs: 5, rate: 1, source: 'elevenlabs' },
+      });
+
+      expect(sent()).toMatchObject({ reveal: { word_ms: [0, 400, 800], partial: true } });
+    });
+
+    it('fills out a final list that stops short of the last word', () => {
+      // The API timed fewer characters than the line has; nothing more will come
+      sendSceneLineToMod({
+        speaker: 'Bella Goth',
+        text: 'one two three',
+        reveal: { charMs: charMs.slice(0, 5), partial: false, startedAtMs: 5, rate: 1, source: 'elevenlabs' },
+      });
+
+      expect(sent()).toMatchObject({ reveal: { word_ms: [0, 400, 400], partial: false } });
+    });
+
+    it('shows the line whole when a final list has no times at all', () => {
+      sendSceneLineToMod({
+        speaker: 'Bella Goth',
+        text: 'one two three',
+        reveal: { charMs: [], partial: false, startedAtMs: 5, rate: 1, source: 'elevenlabs' },
+      });
+
+      expect('reveal' in sent()).toBe(false);
+    });
+
     it('sends the rest of a streamed line’s times as an update', () => {
       sendSceneLineRevealUpdateToMod({
         speaker: 'Bella Goth',
@@ -161,6 +193,34 @@ describe('scene messages to the mod', () => {
         scene_id: 'scene-7',
         reveal: { word_ms: [0, 400, 800], partial: false },
       });
+    });
+
+    it('names every word in the closing update, timed or not', () => {
+      // The stream dropped after the second word
+      sendSceneLineRevealUpdateToMod({
+        speaker: 'Bella Goth',
+        text: 'one two three',
+        reveal: { charMs: charMs.slice(0, 5), partial: false },
+      });
+      expect(sent()).toMatchObject({ reveal: { word_ms: [0, 400, 400], partial: false } });
+
+      // The mod skips an update with no times, so a line with none still gets a full list
+      sendSceneLineRevealUpdateToMod({
+        speaker: 'Bella Goth',
+        text: 'one two three',
+        reveal: { charMs: [], partial: false },
+      });
+      expect(sent()).toMatchObject({ reveal: { word_ms: [0, 0, 0], partial: false } });
+    });
+
+    it('sends a growing prefix as it is', () => {
+      sendSceneLineRevealUpdateToMod({
+        speaker: 'Bella Goth',
+        text: 'one two three',
+        reveal: { charMs: charMs.slice(0, 5), partial: true },
+      });
+
+      expect(sent()).toMatchObject({ reveal: { word_ms: [0, 400], partial: true } });
     });
   });
 });

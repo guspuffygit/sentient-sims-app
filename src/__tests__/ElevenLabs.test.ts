@@ -5,12 +5,14 @@ import {
   dialogueContext,
   ELEVENLABS_DIALOGUE_CONTEXT_CHARS,
   elevenLabsLineText,
+  ElevenLabsTimestampChunk,
   isElevenLabsV3,
   isElevenLabsV4,
   ndjsonTimestampChunks,
   parseTimestampsJson,
   supportsAudioTags,
   supportsSpeechContext,
+  timestampChunkAudio,
   usesDialogueEndpoint,
 } from 'main/sentient-sims/clients/ElevenLabsTTSRequest';
 import {
@@ -276,6 +278,50 @@ describe('with-timestamps responses', () => {
     expect(chunks[0].alignment?.characters).toEqual(['H', 'i']);
     expect(Array.from(chunks[1].bytes)).toEqual([2]);
     expect(chunks[1].alignment).toBeNull();
+  });
+
+  it('reads past chunks that carry timing and no audio', async () => {
+    const empty = new Uint8Array(0);
+    const source = new ReadableStream<ElevenLabsTimestampChunk>({
+      start(controller) {
+        controller.enqueue({ bytes: empty, alignment });
+        controller.enqueue({ bytes: empty, alignment: null });
+        controller.enqueue({ bytes: new Uint8Array([1, 2]), alignment });
+        controller.enqueue({ bytes: empty, alignment });
+        controller.enqueue({ bytes: empty, alignment: null });
+        controller.close();
+      },
+    });
+    let heard = 0;
+    let ended = false;
+    const reader = timestampChunkAudio(
+      source,
+      () => {
+        heard += 1;
+      },
+      () => {
+        ended = true;
+      },
+    ).getReader();
+    // The player asks for one piece of audio at a time and waits for it
+    const audio: number[][] = [];
+    const drained = (async () => {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return true;
+        audio.push(Array.from(value));
+      }
+    })();
+    const stalled = new Promise<false>((resolve) => {
+      setTimeout(() => {
+        resolve(false);
+      }, 1000);
+    });
+
+    expect(await Promise.race([drained, stalled])).toBe(true);
+    expect(audio).toEqual([[1, 2]]);
+    expect(heard).toBe(5);
+    expect(ended).toBe(true);
   });
 });
 
