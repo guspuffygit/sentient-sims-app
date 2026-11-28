@@ -39,7 +39,8 @@ import { lifeStagePhrase } from './lifeStageWords';
 // The family-bit words live with the rest of the vocabulary now; re-exported because the
 // battery graders and the tests reach them through this module.
 export { familyBitWords };
-import { relationshipWords } from './relationshipWords';
+import { pairWords, standingWords } from './pairWords';
+import type { PairStanding } from './pairWords';
 
 export type RenderableFact = {
   predicate: string;
@@ -331,6 +332,43 @@ function genderedRole(role: string, pronouns?: string): string {
   return role;
 }
 
+// The facts that say where a couple stands; the status says them, so no role line does
+const STANDING_PREDICATES: string[] = [
+  FactPredicate.SPOUSE,
+  FactPredicate.FIANCE,
+  FactPredicate.STEADY,
+  FactPredicate.EX_PARTNER,
+];
+
+// The game hands a couple's bit over as the "family" bit of the pair
+const FAMILY_BIT_STANDING: Partial<Record<string, PairStanding>> = {
+  'romantic-married': 'spouse',
+  'romantic-engaged': 'fiance',
+  'romantic-significant_other': 'partner',
+};
+
+function standingOf(facts: RenderableFact[], familyBit?: string): PairStanding | undefined {
+  const has = (predicate: string) => facts.some((fact) => fact.predicate === predicate);
+  if (has(FactPredicate.SPOUSE)) {
+    return 'spouse';
+  }
+  if (has(FactPredicate.FIANCE)) {
+    return 'fiance';
+  }
+  if (has(FactPredicate.STEADY)) {
+    return 'partner';
+  }
+  const fromFamilyBit = familyBit ? FAMILY_BIT_STANDING[familyBit.toLowerCase()] : undefined;
+  if (fromFamilyBit) {
+    return fromFamilyBit;
+  }
+  const ex = facts.find((fact) => fact.predicate === FactPredicate.EX_PARTNER);
+  if (ex) {
+    return ex.objectText === 'divorced' ? 'divorced' : 'ex';
+  }
+  return undefined;
+}
+
 function personLine(
   person: RenderablePerson,
   names: Record<string, string | undefined>,
@@ -341,15 +379,27 @@ function personLine(
   const isPet = person.facts.some((fact) => fact.predicate === FactPredicate.PET);
   // The family bit is the precise word ("their child"), so it beats the score band
   const familyBit = person.facts.find((fact) => fact.predicate === FactPredicate.FAMILY_BIT)?.objectText;
+  // A couple's standing is said once, first, in the word table's words
+  const standing = standingOf(person.facts, familyBit);
+  const pair = person.relationship ? pairWords(person.relationship, standing) : undefined;
+  const status = pair?.status ?? (standing ? standingWords(standing) : undefined);
+  if (status) {
+    parts.push(status);
+  }
   // With pronouns known the role gets its everyday word ("your brother"), which also
   // makes the generic id-list line ("your sibling") redundant
-  const familyWords = familyBit
-    ? genderedRole(familyBitWords(familyBit).replace('their ', 'your '), person.pronouns)
-    : undefined;
+  const familyWords =
+    familyBit && !FAMILY_BIT_STANDING[familyBit.toLowerCase()]
+      ? genderedRole(familyBitWords(familyBit).replace('their ', 'your '), person.pronouns)
+      : undefined;
   if (familyWords) {
     parts.push(familyWords);
   }
+  parts.push(...(pair?.family ?? []));
   for (const fact of person.facts) {
+    if (STANDING_PREDICATES.includes(fact.predicate)) {
+      continue;
+    }
     const line = selfLine(fact, names, species);
     // reuse the self wording but from the other direction: "X is your parent"
     if (line && line.includes('your') && fact.predicate !== FactPredicate.FAMILY_BIT) {
@@ -363,9 +413,7 @@ function personLine(
   if (!isPet && person.facts.some((fact) => fact.predicate === FactPredicate.HOUSEHOLD_MEMBER)) {
     parts.push('you live together');
   }
-  if (person.relationship) {
-    parts.push(...relationshipWords(person.relationship));
-  }
+  parts.push(...(pair?.words ?? []));
   const unique = [...new Set(parts.filter(Boolean))];
   if (unique.length === 0) {
     return undefined;
