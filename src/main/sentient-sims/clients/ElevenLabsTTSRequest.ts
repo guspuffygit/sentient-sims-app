@@ -4,6 +4,7 @@ import {
   ElevenLabsSpeechModel,
   ElevenLabsTTSSettings,
 } from '../models/ElevenLabsTTSSettings';
+import { decodeBase64, ElevenLabsAlignment, isAlignment } from '../voice/lineTiming';
 
 export type ElevenLabsSpeechRequest = {
   url: string;
@@ -133,6 +134,10 @@ export type ElevenLabsLineRequestParams = {
   nextText?: string;
   // Target the /stream variant (audio bytes start arriving before the file is done)
   stream?: boolean;
+  // Target the /with-timestamps variant: JSON (audio_base64 + per-character alignment)
+  // instead of raw audio, buffered or as a stream of JSON chunks. The mod reveals the
+  // subtitle's words from the alignment (voice/lineTiming.ts).
+  timestamps?: boolean;
 };
 
 /**
@@ -140,11 +145,11 @@ export type ElevenLabsLineRequestParams = {
  * back to its own default and the configured model is silently ignored.
  */
 export function buildElevenLabsSpeechRequest(params: ElevenLabsLineRequestParams): ElevenLabsSpeechRequest {
-  const { text, voiceId, endpoint, apiKey, settings, previousText, nextText, stream } = params;
+  const { text, voiceId, endpoint, apiKey, settings, previousText, nextText, stream, timestamps } = params;
   const withContext = supportsSpeechContext(settings.model);
 
   return {
-    url: `${endpoint}/text-to-speech/${voiceId}${stream ? '/stream' : ''}`,
+    url: `${endpoint}/text-to-speech/${voiceId}${stream ? '/stream' : ''}${timestamps ? '/with-timestamps' : ''}`,
     headers: elevenLabsHeaders(apiKey),
     body: {
       text,
@@ -164,10 +169,10 @@ export function buildElevenLabsSpeechRequest(params: ElevenLabsLineRequestParams
  * There is no speed here at all; output_format is a query parameter on this endpoint.
  */
 export function buildElevenLabsDialogueRequest(params: ElevenLabsLineRequestParams): ElevenLabsDialogueRequest {
-  const { text, voiceId, endpoint, apiKey, settings, previousText, nextText, stream } = params;
+  const { text, voiceId, endpoint, apiKey, settings, previousText, nextText, stream, timestamps } = params;
   const previous = dialogueContext(previousText, 'previous');
   const future = dialogueContext(nextText, 'next');
-  const path = `text-to-dialogue${stream ? '/stream' : ''}`;
+  const path = `text-to-dialogue${stream ? '/stream' : ''}${timestamps ? '/with-timestamps' : ''}`;
 
   return {
     url: `${endpoint}/${path}?output_format=${encodeURIComponent(settings.output_format)}`,
@@ -189,4 +194,64 @@ export function buildElevenLabsLineRequest(
   return usesDialogueEndpoint(params.settings.model)
     ? buildElevenLabsDialogueRequest(params)
     : buildElevenLabsSpeechRequest(params);
+}
+
+// One JSON object of a with-timestamps response: the audio bytes it carries (base64 in
+// the API) and the per-character alignment, when present. Both endpoints answer with the
+// same shape; the streamed variants send one such object per chunk.
+export type ElevenLabsTimestampChunk = {
+  bytes: Uint8Array;
+  alignment: ElevenLabsAlignment | null;
+};
+
+/**
+ * Parses a with-timestamps body (buffered) or one streamed chunk. `alignment` (the text
+ * as sent) is preferred over `normalized_alignment` (the text as spoken, with numbers
+ * and abbreviations expanded), since the subtitle shows the text as sent.
+ */
+export function parseTimestampsJson(json: unknown): ElevenLabsTimestampChunk {
+  const record = (json && typeof json === 'object' ? json : {}) as Record<string, unknown>;
+  const audio = typeof record.audio_base64 === 'string' ? record.audio_base64 : '';
+  const alignment = isAlignment(record.alignment)
+    ? record.alignment
+    : isAlignment(record.normalized_alignment)
+      ? record.normalized_alignment
+      : null;
+  return { bytes: audio ? decodeBase64(audio) : new Uint8Array(0), alignment };
+}
+
+/**
+ * Splits a /stream/with-timestamps body (newline-delimited JSON objects) into parsed
+ * chunks. A trailing object without a newline is parsed at the end of the stream; a line
+ * that is not JSON is dropped, never fatal (the audio still plays, the words just stop
+ * revealing).
+ */
+export function ndjsonTimestampChunks(): TransformStream<Uint8Array, ElevenLabsTimestampChunk> {
+  const decoder = new TextDecoder();
+  let pending = '';
+  const emit = (line: string, controller: TransformStreamDefaultController<ElevenLabsTimestampChunk>) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    try {
+      controller.enqueue(parseTimestampsJson(JSON.parse(trimmed)));
+    } catch {
+      // a partial or malformed object: skipped
+    }
+  };
+  return new TransformStream<Uint8Array, ElevenLabsTimestampChunk>({
+    transform(chunk, controller) {
+      pending += decoder.decode(chunk, { stream: true });
+      let newline = pending.indexOf('\n');
+      while (newline >= 0) {
+        emit(pending.slice(0, newline), controller);
+        pending = pending.slice(newline + 1);
+        newline = pending.indexOf('\n');
+      }
+    },
+    flush(controller) {
+      pending += decoder.decode();
+      emit(pending, controller);
+      pending = '';
+    },
+  });
 }

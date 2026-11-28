@@ -4,9 +4,10 @@ import { useAISettings } from 'renderer/providers/AISettingsProvider';
 import { sceneChunkGapMs, sceneLineGapMs, sceneLineReadingHoldMs } from 'main/sentient-sims/constants';
 import { DialogueLine } from 'main/sentient-sims/formatter/PromptFormatter';
 import { assignVoicesToSpeakers } from 'main/sentient-sims/formatter/VoiceAssignment';
+import { synthesizeWordTimes } from 'main/sentient-sims/voice/lineTiming';
 import { AudioPlaybackHandle, playAudioUrl } from './audioPlayback';
 import { pacedDelay } from './playbackClock';
-import { SpeakOptions, TTSHook } from './TTSHook';
+import { LineReveal, SpeakOptions, TTSHook } from './TTSHook';
 
 // The lines either side of the one being spoken; only ElevenLabs reads them
 export type LineContext = { previousText?: string; nextText?: string };
@@ -170,7 +171,7 @@ export function useSpeechPlayback(source: SpeechSource): TTSHook {
   const speakLines = useCallback(
     async (
       lines: DialogueLine[],
-      onLineStart?: (line: DialogueLine, voiced: boolean) => void,
+      onLineStart?: (line: DialogueLine, voiced: boolean, reveal?: LineReveal) => void,
       onLineEnd?: (line: DialogueLine) => void,
       shouldContinue?: (nextIndex: number, entries: DialogueLine[]) => boolean,
     ): Promise<void> => {
@@ -225,12 +226,33 @@ export function useSpeechPlayback(source: SpeechSource): TTSHook {
             break;
           }
 
-          onLineStart?.(lines[i], audioUrl !== null);
+          // An object, not a bare boolean: set inside onStart, read after (TS's flow
+          // analysis would otherwise fold a bare boolean to "never started")
+          const state = { started: false };
           try {
             if (audioUrl) {
               try {
+                // A whole clip carries no timestamps: the words are spread over the audio's
+                // duration by weight, reported when the first sample sounds
                 const playback = await playAudioUrl(audioUrl, aiSettings.ttsVolume, {
                   followsClock: lines[i].followsClock,
+                  onStart: (start) => {
+                    state.started = true;
+                    const wordMs = start.durationMs ? synthesizeWordTimes(lines[i].text, start.durationMs) : [];
+                    onLineStart?.(
+                      lines[i],
+                      true,
+                      wordMs.length
+                        ? {
+                            wordMs,
+                            partial: false,
+                            startedAtMs: start.startedAtMs,
+                            rate: start.rate,
+                            source: 'estimate',
+                          }
+                        : undefined,
+                    );
+                  },
                 });
                 currentPlaybackRef.current = playback;
                 await playback.finished;
@@ -241,7 +263,9 @@ export function useSpeechPlayback(source: SpeechSource): TTSHook {
                 currentPlaybackRef.current = null;
                 URL.revokeObjectURL(audioUrl);
               }
+              if (!state.started) onLineStart?.(lines[i], false);
             } else {
+              onLineStart?.(lines[i], false);
               // No audio to time the subtitle — hold for its reading time instead
               // (paced: scales with game speed, freezes on a user pause — V-1)
               await pacedDelay(sceneLineReadingHoldMs(lines[i].text));

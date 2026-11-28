@@ -10,10 +10,20 @@ export type AudioPlaybackHandle = {
   setRate?: (rate: number) => void;
 };
 
+// The moment a line's audio starts sounding, for whoever keeps a display in step with it
+// (the mod's word-by-word subtitle): the wall clock at the first sample, the rate it plays
+// at, and its length when known (a decoded buffer; a stream has no length yet).
+export type PlaybackStart = {
+  startedAtMs: number;
+  rate: number;
+  durationMs?: number;
+};
+
 export type PlaybackOptions = {
   // false: a voice TEST, not a scene line. It plays at once at rate 1 whatever the game
   // clock says; it is never held, paused or sped up with the game. Default true.
   followsClock?: boolean;
+  onStart?: (start: PlaybackStart) => void;
 };
 
 // V-1: a user pause suspends the shared context (every line, WebAudio and media
@@ -117,6 +127,17 @@ export async function playAudioUrl(
     };
   });
 
+  // Reported before start() so a listener's own work cannot land after the first sample;
+  // the lead-in is what the clock is offset by
+  try {
+    options?.onStart?.({
+      startedAtMs: Date.now() + playbackLeadInSeconds * 1000,
+      rate: followsClock ? currentRate() : 1,
+      durationMs: audioBuffer.duration * 1000,
+    });
+  } catch (err) {
+    log.debug('[TTS] onStart listener failed', err);
+  }
   source.start(context.currentTime + playbackLeadInSeconds);
 
   return {
@@ -290,6 +311,11 @@ export async function playAudioStream(
     'playing',
     () => {
       log.info(`[TTS] Streaming playback started ${Date.now() - startedAt}ms after fetch, volume=${volume}`);
+      try {
+        options?.onStart?.({ startedAtMs: Date.now(), rate: followsClock ? currentRate() : 1 });
+      } catch (err) {
+        log.debug('[TTS] onStart listener failed', err);
+      }
     },
     { once: true },
   );

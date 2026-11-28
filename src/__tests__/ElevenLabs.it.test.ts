@@ -3,7 +3,16 @@ import {
   buildElevenLabsDialogueRequest,
   buildElevenLabsSpeechRequest,
   elevenLabsLineText,
+  ndjsonTimestampChunks,
+  parseTimestampsJson,
+  usesDialogueEndpoint,
 } from 'main/sentient-sims/clients/ElevenLabsTTSRequest';
+import {
+  alignmentToCharMs,
+  emptyAlignment,
+  mergeChunkAlignment,
+  wordStartsMs,
+} from 'main/sentient-sims/voice/lineTiming';
 import { defaultElevenLabsTTSSettings, ElevenLabsSpeechModel } from 'main/sentient-sims/models/ElevenLabsTTSSettings';
 import { castElevenLabsVoice, elevenLabsVoiceCatalog } from 'main/sentient-sims/formatter/ElevenLabsVoiceCasting';
 import {
@@ -175,6 +184,91 @@ describe('ElevenLabsIT', () => {
     expect(voice.voiceId).toEqual(defaultElevenLabsTTSSettings.voice);
     expect(voice.name).not.toEqual(defaultElevenLabsTTSSettings.voice);
     expect(voice.labels.length).toBeGreaterThan(0);
+  });
+
+  // with-timestamps: the alignment lines up with the text as sent, tag prefix included,
+  // so the mod's word reveal can trust it (voice/lineTiming.ts alignmentToCharMs)
+  async function speakTimed(sentText: string, lineText: string, model: string, stream = false) {
+    const params = {
+      text: sentText,
+      voiceId: defaultElevenLabsTTSSettings.voice,
+      endpoint: defaultElevenLabsEndpoint,
+      apiKey: apiKey as string,
+      settings: { ...defaultElevenLabsTTSSettings, model },
+      stream,
+      timestamps: true,
+    };
+    const { url, headers, body } = usesDialogueEndpoint(model)
+      ? buildElevenLabsDialogueRequest(params)
+      : buildElevenLabsSpeechRequest(params);
+    const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
+    if (!response.ok) {
+      throw new Error(`ElevenLabs returned ${response.status}: ${await response.text()}`);
+    }
+    if (!stream) {
+      const chunk = parseTimestampsJson(await response.json());
+      return { bytes: chunk.bytes.length, chunks: 1, charMs: alignmentToCharMs(chunk.alignment, sentText, lineText) };
+    }
+    const reader = (response.body as ReadableStream<Uint8Array>).pipeThrough(ndjsonTimestampChunks()).getReader();
+    const acc = emptyAlignment();
+    let bytes = 0;
+    let chunks = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks += 1;
+      bytes += value.bytes.length;
+      if (value.alignment) mergeChunkAlignment(acc, value.alignment);
+    }
+    return { bytes, chunks, charMs: alignmentToCharMs(acc, sentText, lineText) };
+  }
+
+  it.skipIf(!apiKey)('times a plain line with the buffered endpoint', async () => {
+    const line = 'Been fishing here for years.';
+    const timed = await speakTimed(line, line, ElevenLabsSpeechModel.ELEVEN_V3);
+    expect(timed.bytes).toBeGreaterThan(0);
+    expect(timed.charMs).toHaveLength(line.length);
+    const words = wordStartsMs(line, timed.charMs as number[]);
+    expect(words.partial).toBe(false);
+    expect(words.word_ms).toHaveLength(5);
+    expect(words.word_ms[4]).toBeGreaterThan(words.word_ms[0]);
+    log.info(`[IT] buffered v3 word_ms=${JSON.stringify(words.word_ms)}`);
+  });
+
+  it.skipIf(!apiKey)('times a v3 line behind its audio tag', async () => {
+    const line = 'Been fishing here for years.';
+    const sent = elevenLabsLineText(
+      { speaker: 'Ricky', text: line, deliveryNote: 'nervous' },
+      ElevenLabsSpeechModel.ELEVEN_V3,
+    );
+    const timed = await speakTimed(sent, line, ElevenLabsSpeechModel.ELEVEN_V3);
+    expect(timed.charMs).toHaveLength(line.length);
+    log.info(`[IT] tagged v3 word_ms=${JSON.stringify(wordStartsMs(line, timed.charMs as number[]).word_ms)}`);
+  });
+
+  it.skipIf(!apiKey)('times a v4 dialogue line', async () => {
+    const line = 'Been fishing here for years.';
+    const sent = elevenLabsLineText(
+      { speaker: 'Ricky', text: line, deliveryNote: 'nervous' },
+      ElevenLabsSpeechModel.ELEVEN_V4,
+    );
+    const timed = await speakTimed(sent, line, ElevenLabsSpeechModel.ELEVEN_V4);
+    expect(timed.bytes).toBeGreaterThan(0);
+    expect(timed.charMs).toHaveLength(line.length);
+    log.info(`[IT] v4 dialogue word_ms=${JSON.stringify(wordStartsMs(line, timed.charMs as number[]).word_ms)}`);
+  });
+
+  it.skipIf(!apiKey)('times a streamed v3 line chunk by chunk', async () => {
+    const line = 'Been fishing here for years, and I will keep coming back until the lake runs dry.';
+    const timed = await speakTimed(line, line, ElevenLabsSpeechModel.ELEVEN_V3, true);
+    expect(timed.bytes).toBeGreaterThan(0);
+    expect(timed.chunks).toBeGreaterThan(0);
+    expect(timed.charMs).toHaveLength(line.length);
+    const words = wordStartsMs(line, timed.charMs as number[]);
+    expect(words.partial).toBe(false);
+    // the time base is settled by mergeChunkAlignment: strictly forward across chunks
+    expect(words.word_ms.every((t, i) => i === 0 || t >= words.word_ms[i - 1])).toBe(true);
+    log.info(`[IT] streamed v3 chunks=${timed.chunks} word_ms=${JSON.stringify(words.word_ms)}`);
   });
 
   // The catalog hardcodes voice ids; this catches ElevenLabs dropping one entirely.
