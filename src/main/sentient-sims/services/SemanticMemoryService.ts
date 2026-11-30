@@ -453,6 +453,7 @@ export class SemanticMemoryService {
                 friendship: edge.friendship,
                 romance: edge.romance,
                 bits: edge.bits,
+                feelings: edge.feelings,
               },
             ] as const,
         ),

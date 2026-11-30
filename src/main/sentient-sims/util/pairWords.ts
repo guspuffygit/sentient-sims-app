@@ -1,13 +1,22 @@
 // How one Sim stands with another, in the word table's words (util/bitWordTable), with the
 // rules for which lines are said together. Used by the <KNOWN_FACTS> person line.
 //
-// Feelings (sentiment bits) are not said here: a bit can outlive its feeling, and it sits on
-// the Sim the feeling is about, so they wait for the game's live sentiment tracks.
+// A feeling is said only from `feelings`, the mod's list of the sentiment tracks live on the
+// Sim who feels them. A sentiment bit in `bits` is never said: it sits on the Sim the feeling
+// is about and can outlive the feeling.
 
 import { wordsForBit } from './bitWordTable';
 import { friendshipWord, prettyBit, romanceWord } from './relationshipWords';
 
-export type PairView = { hasMet?: boolean; friendship?: number; romance?: number; bits?: string[] };
+export type PairView = {
+  hasMet?: boolean;
+  friendship?: number;
+  romance?: number;
+  bits?: string[];
+  // Live feelings of the Sim the line is written for, strongest first (the dossier edge's
+  // `feelings`); absent from a mod older than dossier version 2
+  feelings?: string[];
+};
 
 // Where the pair stands as a couple, from the facts or from the bits
 export type PairStanding = 'spouse' | 'fiance' | 'partner' | 'ex-fiance' | 'divorced' | 'ex';
@@ -111,6 +120,17 @@ function isFeeling(bit: string): boolean {
   return /sentiment|shorttermbits/i.test(bit);
 }
 
+// Short-term feelings said about one person; a long-term one is always said
+const SHORT_TERM_FEELINGS_SAID = 2;
+
+// Not a sentiment: a plain bit the game times out itself, so `bits` can be trusted for it.
+// Counted with the short-term feelings.
+const MADE_UP_BIT = 'shortTermBits_healedNegativeSentiment';
+
+function isLongTerm(feeling: string): boolean {
+  return /_LT_/i.test(feeling);
+}
+
 export function pairWords(pair: PairView, knownStanding?: PairStanding): PairWords {
   const held = new Set((pair.bits ?? []).map((bit) => bit.trim().toLowerCase()));
   const has = (bit: string) => held.has(bit.toLowerCase());
@@ -166,6 +186,12 @@ export function pairWords(pair: PairView, knownStanding?: PairStanding): PairWor
     words.push(said('bit_NoLongerFriends'));
   }
   words.push(...ALWAYS_SAID.filter(has).map((bit) => said(bit)));
+
+  const live = pair.feelings ?? [];
+  const shortTerm = [...live.filter((feeling) => !isLongTerm(feeling)), ...(has(MADE_UP_BIT) ? [MADE_UP_BIT] : [])];
+  const shortTermSaid = [...new Set(shortTerm.map((feeling) => said(feeling)).filter(Boolean))];
+  words.push(...live.filter(isLongTerm).map((feeling) => said(feeling)));
+  words.push(...shortTermSaid.slice(0, SHORT_TERM_FEELINGS_SAID));
 
   // A bit the table has never seen keeps the few words it had before
   for (const bit of pair.bits ?? []) {

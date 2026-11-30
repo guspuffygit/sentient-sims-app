@@ -294,6 +294,15 @@ describe('semantic memory', () => {
     expect(ctx.semanticMemory.speciesFor('100')).toBeUndefined();
   });
 
+  it('says a live feeling from the dossier in the person line, and none without the list', () => {
+    const edge = { sim_id: '200', name: 'Mackenzie Scott', has_met: true, friendship: 100, romance: 0 };
+    const feelings = ['sentimentBit_Actor_AdoringTo_Target_ST_generic'];
+    ctx.semanticMemory.ingestDossier(dossier({ version: 2, relationships: [{ ...edge, feelings }] }), { day: 10 });
+    expect(ctx.semanticMemory.recall('100', { mentionedSimIds: ['200'] })).toContain('you adore them lately');
+    ctx.semanticMemory.ingestDossier(dossier({ version: 2, relationships: [edge] }), { day: 11 });
+    expect(ctx.semanticMemory.recall('100', { mentionedSimIds: ['200'] })).not.toContain('adore');
+  });
+
   it('renders what the sim knows into a KNOWN_FACTS block', () => {
     ctx.semanticMemory.ingestDossier(dossier(), { day: 10 });
     const block = ctx.semanticMemory.recall('100', { mentionedSimIds: ['200'] });

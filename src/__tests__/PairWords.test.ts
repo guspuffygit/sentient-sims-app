@@ -111,15 +111,58 @@ describe('how a pair stands, from the word table', () => {
     ]);
   });
 
-  it('says no feeling and no passing chat mood', () => {
+  it('says no feeling from a sticker and no passing chat mood', () => {
     const bits = [
       'sentimentBit_Actor_AdoringTo_Target_ST_generic',
       'sentimentBit_Actor_FuriousAt_Target_ST_generic',
-      'shortTermBits_healedNegativeSentiment',
       'relbit_SocialContext_Awkwardness_Awkward',
       'friendship-friend',
     ];
     expect(said(bits)).toEqual(['a friend']);
+  });
+
+  it('says the live feelings: a long-term one always, the two strongest short-term ones', () => {
+    const feelings = [
+      'sentimentBit_Actor_AdoringTo_Target_ST_generic',
+      'sentimentBit_Actor_HurtBy_Target_ST_generic',
+      'sentimentBit_Actor_CloseTo_Target_ST_qualityTime',
+      'sentimentBit_Actor_CloseTo_Target_LT_generic',
+    ];
+    expect(pairWords({ hasMet: true, bits: ['friendship-bff'], feelings }, 'spouse')).toEqual({
+      status: 'your spouse',
+      family: [],
+      words: ['your BFF', 'you feel close to them', 'you adore them lately', 'they hurt you recently'],
+    });
+  });
+
+  it('two feelings with the same words are one, and a feeling the table has never seen is skipped', () => {
+    const feelings = [
+      'sentimentBit_Actor_FuriousAt_Target_ST_generic',
+      'sentimentBit_Actor_FuriousAt_Target_ST_FeyFoe',
+      'sentimentTrack_Actor_Something_Target_ST_new',
+      'sentimentBit_Actor_BitterAt_Target_ST_fight',
+    ];
+    expect(pairWords({ hasMet: true, bits: ['friendship-friend'], feelings }).words).toEqual([
+      'a friend',
+      'you are furious at them right now',
+      'you are bitter after a recent fight with them',
+    ]);
+  });
+
+  it('making up after a rough patch is a timed sticker: said from the bits, after the live feelings', () => {
+    const bits = ['friendship-friend', 'shortTermBits_healedNegativeSentiment'];
+    expect(pairWords({ hasMet: true, bits }).words).toEqual(['a friend', 'you recently made up after a rough patch']);
+    const feelings = ['sentimentBit_Actor_AdoringTo_Target_ST_generic'];
+    expect(pairWords({ hasMet: true, bits, feelings }).words).toEqual([
+      'a friend',
+      'you adore them lately',
+      'you recently made up after a rough patch',
+    ]);
+  });
+
+  it('a stranger has no feelings said', () => {
+    const feelings = ['sentimentBit_Actor_AdoringTo_Target_ST_generic'];
+    expect(pairWords({ hasMet: false, feelings }).words).toEqual(['a stranger — chat to break the ice']);
   });
 
   it('a bit the table has never seen keeps the word it had', () => {
@@ -185,6 +228,19 @@ describe('a person line in <KNOWN_FACTS>', () => {
     const relationship = { hasMet: true, friendship: 28, bits: ['HaveBeenRomantic', 'romantic-Broken_Up'] };
     expect(line([edge(FactPredicate.EX_PARTNER, 'broke up')], relationship)).toBe(
       '- Tessa Vale: your ex, a friend, you have romantic history',
+    );
+  });
+
+  it('ends the line with what the Sim feels right now', () => {
+    const relationship = {
+      hasMet: true,
+      friendship: 80,
+      romance: 70,
+      bits: ['friendship-bff'],
+      feelings: ['sentimentBit_Actor_AdoringTo_Target_ST_generic'],
+    };
+    expect(line([edge(FactPredicate.SPOUSE)], relationship)).toBe(
+      '- Tessa Vale: your spouse, your BFF, you adore them lately',
     );
   });
 

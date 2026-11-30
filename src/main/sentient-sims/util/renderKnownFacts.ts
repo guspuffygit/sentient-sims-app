@@ -55,7 +55,7 @@ export type RenderablePerson = {
   simId: string;
   name?: string;
   facts: RenderableFact[];
-  relationship?: { hasMet?: boolean; friendship?: number; romance?: number; bits?: string[] };
+  relationship?: { hasMet?: boolean; friendship?: number; romance?: number; bits?: string[]; feelings?: string[] };
   // How to refer to them ("he/him"). The block names people but said nothing about which
   // of them is a he or a she, so a sim guessed from the name: Summer called Mackenzie
   // "she" while the game had him as male (live 2026-09-03, found by Scott).
