@@ -34,7 +34,8 @@ import {
   isChildPhase,
   preferenceKind,
 } from './factWords';
-import { lifeStagePhrase } from './lifeStageWords';
+import { genderedWords } from './genderedWords';
+import { lifeStagePhrase, lifeStageTag } from './lifeStageWords';
 
 // The family-bit words live with the rest of the vocabulary now; re-exported because the
 // battery graders and the tests reach them through this module.
@@ -60,6 +61,9 @@ export type RenderablePerson = {
   // of them is a he or a she, so a sim guessed from the name: Summer called Mackenzie
   // "she" while the game had him as male (live 2026-09-03, found by Scott).
   pronouns?: string;
+  // Their life stage as the game names it (TODDLER, ELDER). Without it a toddler read five
+  // baby brothers as "big" (live 2026-11-30).
+  ageStage?: string;
 };
 
 export type RenderKnownFactsInput = {
@@ -79,6 +83,9 @@ export type RenderKnownFactsInput = {
   // with no entry is a person. The dossier never says this, so "you live with Bosun"
   // read as a person until the state report's species reached the block (2026-10-12).
   species?: Record<string, string | undefined>;
+  // Pronouns of family named only in "About you" (no people section had room for them), so
+  // "X is your sibling" can say brother or sister
+  pronouns?: Record<string, string | undefined>;
   // Whether a dossier for this sim has been ingested. Absence lines are rendered only when
   // it has: "no parents on record" is a claim about the game's records, and a sim with no
   // dossier row has no records rather than empty ones.
@@ -149,8 +156,10 @@ function selfLine(
   species: Species = {},
   // The sim's JOB_TITLE fact, folded into the JOB line
   jobTitle?: string,
+  pronouns: Record<string, string | undefined> = {},
 ): string | undefined {
   const name = (id?: string) => (id ? (names[id] ?? `sim ${id}`) : undefined);
+  const role = (words: string) => genderedWords(words, fact.objectSimId ? pronouns[fact.objectSimId] : undefined);
   switch (fact.predicate) {
     case FactPredicate.NOTE:
       // The player's own words, verbatim: this is the "always know this" field
@@ -181,21 +190,23 @@ function selfLine(
     case FactPredicate.BUSINESS:
       return fact.objectText ? businessWords(fact.objectText) : undefined;
     case FactPredicate.PARENT:
-      return `${name(fact.objectSimId)} is your parent`;
+      return `${name(fact.objectSimId)} is ${role('your parent')}`;
     case FactPredicate.CHILD:
-      return `${name(fact.objectSimId)} is your child`;
+      return `${name(fact.objectSimId)} is ${role('your child')}`;
     case FactPredicate.SIBLING:
-      return `${name(fact.objectSimId)} is your sibling`;
+      return `${name(fact.objectSimId)} is ${role('your sibling')}`;
     case FactPredicate.GRANDPARENT:
-      return `${name(fact.objectSimId)} is your grandparent`;
-    case FactPredicate.SPOUSE:
-      return `${name(fact.objectSimId)} is your husband or wife`;
+      return `${name(fact.objectSimId)} is ${role('your grandparent')}`;
+    case FactPredicate.SPOUSE: {
+      const spouse = role('your spouse');
+      return `${name(fact.objectSimId)} is ${spouse === 'your spouse' ? 'your husband or wife' : spouse}`;
+    }
     case FactPredicate.FIANCE:
       return `you are engaged to ${name(fact.objectSimId)}`;
     case FactPredicate.STEADY:
       return `${name(fact.objectSimId)} is your partner`;
     case FactPredicate.EX_PARTNER:
-      return `${name(fact.objectSimId)} is your ex (you ${fact.objectText ?? 'broke up'})`;
+      return `${name(fact.objectSimId)} is your ex${fact.objectText === 'divorced' ? ' (you divorced)' : ''}`;
     default:
       return undefined;
   }
@@ -305,33 +316,6 @@ function joinList(values: string[], limit = 6): string {
   return kept.join(', ') + suffix;
 }
 
-// "your sibling" said the way a person says it once the pronouns are known. Anything else
-// (unknown pronouns, a role with no gendered word) comes back unchanged.
-const GENDERED_ROLES: Partial<Record<string, [string, string]>> = {
-  'your sibling': ['your brother', 'your sister'],
-  'your child': ['your son', 'your daughter'],
-  'your parent': ['your father', 'your mother'],
-  'your grandparent': ['your grandfather', 'your grandmother'],
-  'your grandchild': ['your grandson', 'your granddaughter'],
-  'your stepparent': ['your stepfather', 'your stepmother'],
-  'your stepchild': ['your stepson', 'your stepdaughter'],
-  'your stepsibling': ['your stepbrother', 'your stepsister'],
-};
-
-function genderedRole(role: string, pronouns?: string): string {
-  const pair = GENDERED_ROLES[role];
-  if (!pair) {
-    return role;
-  }
-  if (pronouns === 'he/him') {
-    return pair[0];
-  }
-  if (pronouns === 'she/her') {
-    return pair[1];
-  }
-  return role;
-}
-
 // The facts that say where a couple stands; the status says them, so no role line does
 const STANDING_PREDICATES: string[] = [
   FactPredicate.SPOUSE,
@@ -345,6 +329,7 @@ const FAMILY_BIT_STANDING: Partial<Record<string, PairStanding>> = {
   'romantic-married': 'spouse',
   'romantic-engaged': 'fiance',
   'romantic-significant_other': 'partner',
+  'romantic-divorced': 'divorced',
 };
 
 function standingOf(facts: RenderableFact[], familyBit?: string): PairStanding | undefined {
@@ -381,8 +366,8 @@ function personLine(
   const familyBit = person.facts.find((fact) => fact.predicate === FactPredicate.FAMILY_BIT)?.objectText;
   // A couple's standing is said once, first, in the word table's words
   const standing = standingOf(person.facts, familyBit);
-  const pair = person.relationship ? pairWords(person.relationship, standing) : undefined;
-  const status = pair?.status ?? (standing ? standingWords(standing) : undefined);
+  const pair = person.relationship ? pairWords(person.relationship, standing, person.pronouns) : undefined;
+  const status = pair?.status ?? (standing ? standingWords(standing, person.pronouns) : undefined);
   if (status) {
     parts.push(status);
   }
@@ -390,8 +375,10 @@ function personLine(
   // makes the generic id-list line ("your sibling") redundant
   const familyWords =
     familyBit && !FAMILY_BIT_STANDING[familyBit.toLowerCase()]
-      ? genderedRole(familyBitWords(familyBit).replace('their ', 'your '), person.pronouns)
+      ? genderedWords(familyBitWords(familyBit).replace('their ', 'your '), person.pronouns)
       : undefined;
+  // The family bit's own word wins: a half brother also carries the plain sibling fact
+  const plainFamilyWords = familyWords?.replace('your half ', 'your ');
   if (familyWords) {
     parts.push(familyWords);
   }
@@ -400,11 +387,11 @@ function personLine(
     if (STANDING_PREDICATES.includes(fact.predicate)) {
       continue;
     }
-    const line = selfLine(fact, names, species);
-    // reuse the self wording but from the other direction: "X is your parent"
+    const line = selfLine(fact, names, species, undefined, { [person.simId]: person.pronouns });
+    // reuse the self wording but from the other direction: "X is your father"
     if (line && line.includes('your') && fact.predicate !== FactPredicate.FAMILY_BIT) {
       const role = line.replace(`${name} is `, '').replace('you are engaged to ', 'engaged to ');
-      if (role !== line && genderedRole(role, person.pronouns) !== familyWords) {
+      if (role !== line && role !== familyWords && role !== plainFamilyWords) {
         parts.push(role);
       }
     }
@@ -420,8 +407,11 @@ function personLine(
   }
   // Pronouns ride with the name rather than in the list of relationship words: they are
   // how to SAY the name, not a fact about the relationship. So does the species: "Bosun
-  // (dog, he/him)" is what keeps a pet from being written as a man.
-  const tags = [speciesWord(species[person.simId]), person.pronouns].filter(Boolean);
+  // (dog, he/him)" is what keeps a pet from being written as a man. A person's life stage
+  // rides there too: "Emma Vale (she/her, toddler)".
+  const animal = speciesWord(species[person.simId]);
+  const stage = animal || isPet ? undefined : lifeStageTag(person.ageStage);
+  const tags = [animal, person.pronouns, stage].filter(Boolean);
   const label = tags.length > 0 ? `${name} (${tags.join(', ')})` : name;
   return `- ${label}: ${unique.join(', ')}`;
 }
@@ -445,7 +435,7 @@ export function renderKnownFacts(input: RenderKnownFactsInput): string {
     if (fact.predicate === FactPredicate.PET) {
       continue;
     }
-    const line = selfLine(fact, input.names, species, jobTitle);
+    const line = selfLine(fact, input.names, species, jobTitle, input.pronouns);
     if (!line) {
       continue;
     }

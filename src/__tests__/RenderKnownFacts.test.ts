@@ -382,7 +382,31 @@ describe('renderKnownFacts', () => {
       selfFacts: [fact(FactPredicate.EX_PARTNER, 'broke up', '500')],
       hasDossier: false,
     });
-    expect(block).toContain('- Liberty Lee is your ex (you broke up)');
+    expect(block).toContain('- Liberty Lee is your ex');
+    expect(block).not.toContain('you broke up');
+  });
+
+  it('gives family named only in "About you" their gendered word', () => {
+    const selfFacts = [
+      fact(FactPredicate.SIBLING, undefined, '500'),
+      fact(FactPredicate.SPOUSE, undefined, '300'),
+      fact(FactPredicate.EX_PARTNER, 'divorced', '700'),
+    ];
+    const family = { '500': 'Liberty Lee', '300': 'Mackenzie Scott', '700': 'Bosun' };
+    const known = renderKnownFacts({
+      selfFacts,
+      people: [],
+      told: [],
+      names: family,
+      pronouns: { '500': 'she/her', '300': 'he/him' },
+    });
+    expect(known).toContain('- Liberty Lee is your sister');
+    expect(known).toContain('- Mackenzie Scott is your husband');
+    expect(known).toContain('- Bosun is your ex (you divorced)');
+    // Unknown pronouns keep the plain words
+    const unknown = renderKnownFacts({ selfFacts, people: [], told: [], names: family });
+    expect(unknown).toContain('- Liberty Lee is your sibling');
+    expect(unknown).toContain('- Mackenzie Scott is your husband or wife');
   });
 
   it('puts reward traits with the personality and a child phase on its own line', () => {

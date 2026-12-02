@@ -6,6 +6,7 @@
 // is about and can outlive the feeling.
 
 import { wordsForBit } from './bitWordTable';
+import { genderedWords } from './genderedWords';
 import { friendshipWord, prettyBit, romanceWord } from './relationshipWords';
 
 export type PairView = {
@@ -112,8 +113,9 @@ const FAMILY_HISTORY = [
   'familyRelationshipBitsAcquired_Target_IsParentOf_Actor_PoorRel_LowAuth',
 ];
 
-export function standingWords(standing: PairStanding): string {
-  return STANDING_WORDS[standing];
+// `pronouns` are the other Sim's: "your wife", "your fiancee"
+export function standingWords(standing: PairStanding, pronouns?: string): string {
+  return genderedWords(STANDING_WORDS[standing], pronouns);
 }
 
 function isFeeling(bit: string): boolean {
@@ -131,7 +133,7 @@ function isLongTerm(feeling: string): boolean {
   return /_LT_/i.test(feeling);
 }
 
-export function pairWords(pair: PairView, knownStanding?: PairStanding): PairWords {
+export function pairWords(pair: PairView, knownStanding?: PairStanding, pronouns?: string): PairWords {
   const held = new Set((pair.bits ?? []).map((bit) => bit.trim().toLowerCase()));
   const has = (bit: string) => held.has(bit.toLowerCase());
   const firstHeld = (bits: string[]) => bits.find(has);
@@ -139,7 +141,7 @@ export function pairWords(pair: PairView, knownStanding?: PairStanding): PairWor
 
   const fromBits = STANDING_BITS.find(([bit]) => has(bit))?.[1];
   const standing = STANDING_ORDER.find((candidate) => candidate === knownStanding || candidate === fromBits);
-  const status = standing ? standingWords(standing) : undefined;
+  const status = standing ? standingWords(standing, pronouns) : undefined;
   if (pair.hasMet === false && !standing) {
     return { family: [], words: ['a stranger — chat to break the ice'] };
   }

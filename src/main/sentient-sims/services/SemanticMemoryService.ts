@@ -483,10 +483,19 @@ export class SemanticMemoryService {
         name: names[otherId],
         facts: selfFacts.filter((fact) => fact.objectSimId === otherId),
         relationship: scores.get(otherId),
-        pronouns: this.pronounsFor(otherId),
+        ...this.identityFor(otherId),
       });
       const people = mentioned.map(describe);
       const lifePeople = lifeIds.map(describe);
+      // Family the people sections had no room for is still named in "About you"
+      const described = new Set([...mentioned, ...lifeIds]);
+      const pronouns: Record<string, string | undefined> = {};
+      for (const fact of selfFacts) {
+        const otherId = fact.objectSimId;
+        if (otherId && FAMILY_AND_PARTNER_PREDICATES.has(fact.predicate) && !described.has(otherId)) {
+          pronouns[otherId] = this.pronounsFor(otherId);
+        }
+      }
 
       // Hearsay is rendered separately and flagged as possibly untrue. Attribution comes
       // from the memory the fact was extracted from, which H3's encoder fills in; until
@@ -506,6 +515,7 @@ export class SemanticMemoryService {
         told,
         names,
         species,
+        pronouns,
         // Absence is only worth stating when the game's record of this sim was actually
         // read. No dossier row means no records, which is not the same as empty ones.
         hasDossier: Boolean(dossier),
@@ -543,23 +553,30 @@ export class SemanticMemoryService {
   }
 
   private pronounsFor(simId: string): string | undefined {
+    return this.identityFor(simId).pronouns;
+  }
+
+  // What rides beside somebody else's name in the facts block: how to refer to them and
+  // their life stage, both from THEIR fact rows
+  private identityFor(simId: string): { pronouns?: string; ageStage?: string } {
     try {
       const facts = this.facts.getCurrentFacts(simId);
+      const ageStage = facts.find((fact) => fact.predicate === FactPredicate.AGE_STAGE)?.objectText;
       const stated = facts.find((fact) => fact.predicate === FactPredicate.PRONOUNS)?.objectText;
       if (stated) {
-        return stated.toLowerCase();
+        return { pronouns: stated.toLowerCase(), ageStage };
       }
       const gender = facts.find((fact) => fact.predicate === FactPredicate.GENDER)?.objectText?.toUpperCase();
       if (gender === 'MALE') {
-        return 'he/him';
+        return { pronouns: 'he/him', ageStage };
       }
       if (gender === 'FEMALE') {
-        return 'she/her';
+        return { pronouns: 'she/her', ageStage };
       }
-      return undefined;
+      return { ageStage };
     } catch {
       // A sim the store has never heard of simply goes unlabelled
-      return undefined;
+      return {};
     }
   }
 

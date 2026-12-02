@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { genderedWords } from 'main/sentient-sims/util/genderedWords';
 import { pairWords } from 'main/sentient-sims/util/pairWords';
 import { FactPredicate } from 'main/sentient-sims/pipeline/facts/predicates';
 import { renderKnownFacts } from 'main/sentient-sims/util/renderKnownFacts';
@@ -192,10 +193,14 @@ describe('a person line in <KNOWN_FACTS>', () => {
     source: 'game',
     confidence: 1,
   });
-  const line = (facts: ReturnType<typeof edge>[], relationship?: object) =>
+  const line = (
+    facts: ReturnType<typeof edge>[],
+    relationship?: object,
+    who: { pronouns?: string; ageStage?: string } = {},
+  ) =>
     renderKnownFacts({
       selfFacts: [{ predicate: FactPredicate.GENDER, objectText: 'Male', source: 'game', confidence: 1 }, ...facts],
-      people: [{ simId: '200', name: 'Tessa Vale', facts, relationship }],
+      people: [{ simId: '200', name: 'Tessa Vale', facts, relationship, ...who }],
       told: [],
       names: { '200': 'Tessa Vale' },
     })
@@ -241,6 +246,81 @@ describe('a person line in <KNOWN_FACTS>', () => {
     };
     expect(line([edge(FactPredicate.SPOUSE)], relationship)).toBe(
       '- Tessa Vale: your spouse, your BFF, you adore them lately',
+    );
+  });
+
+  it('says wife or husband by the other Sim, and spouse when that is unknown', () => {
+    const married = [edge(FactPredicate.SPOUSE), edge(FactPredicate.FAMILY_BIT, 'romantic-Married')];
+    expect(line(married, undefined, { pronouns: 'she/her' })).toBe('- Tessa Vale (she/her): your wife');
+    expect(line(married, undefined, { pronouns: 'he/him' })).toBe('- Tessa Vale (he/him): your husband');
+    expect(line(married, undefined, { pronouns: 'they/them' })).toBe('- Tessa Vale (they/them): your spouse');
+    expect(line(married)).toBe('- Tessa Vale: your spouse');
+  });
+
+  it('says fiancee and ex-fiancee for a woman', () => {
+    const she = { pronouns: 'she/her' };
+    const he = { pronouns: 'he/him' };
+    expect(line([edge(FactPredicate.FIANCE)], undefined, she)).toBe('- Tessa Vale (she/her): your fiancee');
+    expect(line([edge(FactPredicate.FIANCE)], undefined, he)).toBe('- Tessa Vale (he/him): your fiance');
+    const brokenOff = { hasMet: true, bits: ['romantic-Broken_Up_Engaged', 'friendship-acquaintances'] };
+    expect(line([edge(FactPredicate.HOUSEHOLD_MEMBER)], brokenOff, she)).toBe(
+      '- Tessa Vale (she/her): your ex-fiancee, you live together',
+    );
+  });
+
+  it('says a half sibling once, as a half brother or half sister', () => {
+    // Live through 2026-12-01 this read "your halfsibling, your sibling"
+    const facts = [
+      edge(FactPredicate.FAMILY_BIT, 'family_Target_IsHalfsiblingOf_Actor'),
+      edge(FactPredicate.SIBLING),
+      edge(FactPredicate.HOUSEHOLD_MEMBER),
+    ];
+    expect(line(facts, undefined, { pronouns: 'she/her' })).toBe(
+      '- Tessa Vale (she/her): your half sister, you live together',
+    );
+    expect(line(facts, undefined, { pronouns: 'he/him' })).toBe(
+      '- Tessa Vale (he/him): your half brother, you live together',
+    );
+    expect(line(facts)).toBe('- Tessa Vale: your half sibling, you live together');
+  });
+
+  it('says grandmother, aunt and niece, with the neutral words as the fallback', () => {
+    const bit = (name: string) => [edge(FactPredicate.FAMILY_BIT, name)];
+    const she = { pronouns: 'she/her' };
+    const he = { pronouns: 'he/him' };
+    expect(line(bit('family_Target_IsGrandparentOf_Actor'), undefined, she)).toBe(
+      '- Tessa Vale (she/her): your grandmother',
+    );
+    expect(line(bit('family_Target_IsGrandparentOf_Actor'), undefined, he)).toBe(
+      '- Tessa Vale (he/him): your grandfather',
+    );
+    expect(line(bit('family_Target_IsAuntUncleOf_Actor'), undefined, she)).toBe('- Tessa Vale (she/her): your aunt');
+    expect(line(bit('family_Target_IsAuntUncleOf_Actor'), undefined, he)).toBe('- Tessa Vale (he/him): your uncle');
+    expect(line(bit('family_Target_IsNieceNephewOf_Actor'), undefined, she)).toBe('- Tessa Vale (she/her): your niece');
+    expect(line(bit('family_Target_IsAuntUncleOf_Actor'))).toBe('- Tessa Vale: your aunt or uncle');
+    expect(genderedWords('your cousin', 'she/her')).toBe('your cousin');
+  });
+
+  it('says a divorced couple as an ex, from the family bit alone', () => {
+    const facts = [edge(FactPredicate.FAMILY_BIT, 'romantic-Divorced'), edge(FactPredicate.HOUSEHOLD_MEMBER)];
+    expect(line(facts)).toBe('- Tessa Vale: your ex (you divorced), you live together');
+  });
+
+  it("puts a person's life stage beside their name, and never a pet's", () => {
+    const sister = [
+      edge(FactPredicate.FAMILY_BIT, 'family_Target_IsBrotherSisterOf_Actor'),
+      edge(FactPredicate.SIBLING),
+    ];
+    expect(line(sister, undefined, { pronouns: 'she/her', ageStage: 'TODDLER' })).toBe(
+      '- Tessa Vale (she/her, toddler): your sister',
+    );
+    expect(line(sister, undefined, { ageStage: 'YOUNGADULT' })).toBe('- Tessa Vale (young adult): your sibling');
+    expect(line(sister, undefined, { pronouns: 'he/him', ageStage: 'TEEN' })).toBe(
+      '- Tessa Vale (he/him, teenager): your brother',
+    );
+    const pet = [edge(FactPredicate.PET)];
+    expect(line(pet, { hasMet: true, friendship: 80 }, { pronouns: 'she/her', ageStage: 'CHILD' })).not.toContain(
+      'child',
     );
   });
 

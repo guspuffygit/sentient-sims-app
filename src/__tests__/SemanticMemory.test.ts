@@ -427,6 +427,24 @@ describe('semantic memory', () => {
     expect(ctx.semanticMemory.recall('100', { mentionedSimIds: ['200'] })).toContain('Mackenzie Scott (he/him)');
   });
 
+  it('labels other people with the life stage on their own record', () => {
+    ctx.semanticMemory.ingestDossier(dossier(), { day: 10 });
+    ctx.semanticMemory.ingestDossier(
+      {
+        sim_id: '200',
+        name: 'Mackenzie Scott',
+        gender: 'MALE',
+        age: 'TODDLER',
+        family: { parents: ['100'], steady_ids: [] },
+      },
+      { day: 10 },
+    );
+
+    expect(ctx.semanticMemory.recall('100', { mentionedSimIds: ['200'] })).toContain(
+      'Mackenzie Scott (he/him, toddler)',
+    );
+  });
+
   it('states the absences the game records, once a dossier has been ingested', () => {
     ctx.semanticMemory.ingestDossier(
       dossier({ family: { parents: [], siblings: [], children: [], grandparents: [], steady_ids: [] } }),
