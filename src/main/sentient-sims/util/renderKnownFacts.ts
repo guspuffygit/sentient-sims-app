@@ -150,6 +150,28 @@ function petWord(simId: string | undefined, species: Species): string {
   return (simId && speciesWord(species[simId])) || 'pet';
 }
 
+// "you are an alien", or "you are an alien, in human form right now" for one in disguise.
+// A Sim always knows what they are, whichever form they are wearing.
+function occultLine(facts: RenderableFact[]): string | undefined {
+  const kinds = (predicate: string) =>
+    facts
+      .filter((fact) => fact.predicate === predicate)
+      .flatMap((fact) => (fact.objectText ?? '').split('+'))
+      .map((kind) => kind.trim().toLowerCase().replace(/_/g, ' '))
+      .filter((kind) => kind && kind !== 'human');
+  const said = (words: string[]) => joinWords([...new Set(words)].map(withArticle), 'and');
+  const form = kinds(FactPredicate.OCCULT_CURRENT);
+  if (form.length > 0) {
+    return `you are ${said(form)}`;
+  }
+  const nature = kinds(FactPredicate.OCCULT);
+  if (nature.length === 0) {
+    return undefined;
+  }
+  const inHumanForm = facts.some((fact) => fact.predicate === FactPredicate.OCCULT_CURRENT);
+  return `you are ${said(nature)}${inHumanForm ? ', in human form right now' : ''}`;
+}
+
 function selfLine(
   fact: RenderableFact,
   names: Record<string, string | undefined>,
@@ -176,8 +198,10 @@ function selfLine(
       return fact.objectText ? `you are ${fact.objectText.toLowerCase()}` : undefined;
     case FactPredicate.PRONOUNS:
       return fact.objectText ? `your pronouns are ${fact.objectText}` : undefined;
+    case FactPredicate.OCCULT:
     case FactPredicate.OCCULT_CURRENT:
-      return fact.objectText && fact.objectText !== 'HUMAN' ? `you are a ${fact.objectText.toLowerCase()}` : undefined;
+      // One line for both, from occultLine
+      return undefined;
     case FactPredicate.DEATH_TYPE:
       return `you are dead (${factValueWords(FactPredicate.DEATH_TYPE, fact.objectText ?? '')})`;
     case FactPredicate.ASPIRATION:
@@ -427,12 +451,20 @@ export function renderKnownFacts(input: RenderKnownFactsInput): string {
   const selfLines: string[] = [];
   const notes: string[] = [];
   const jobTitle = input.selfFacts.find((fact) => fact.predicate === FactPredicate.JOB_TITLE)?.objectText;
+  let occult = occultLine(input.selfFacts);
   for (const fact of input.selfFacts) {
     if (fact.objectSimId && describedElsewhere.has(fact.objectSimId)) {
       continue;
     }
     // Pets are the pets line, whoever else describes them; notes go after the household
     if (fact.predicate === FactPredicate.PET) {
+      continue;
+    }
+    if (fact.predicate === FactPredicate.OCCULT || fact.predicate === FactPredicate.OCCULT_CURRENT) {
+      if (occult) {
+        selfLines.push(occult);
+        occult = undefined;
+      }
       continue;
     }
     const line = selfLine(fact, input.names, species, jobTitle, input.pronouns);

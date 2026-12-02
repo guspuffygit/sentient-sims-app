@@ -458,6 +458,47 @@ describe('renderKnownFacts', () => {
     expect(block).not.toContain('Cooking, Broke');
   });
 
+  // The game keeps what a Sim is (OCCULT) apart from the form they wear now (OCCULT_CURRENT)
+  it('tells an alien they are an alien, in either form', () => {
+    const alienForm = render({
+      selfFacts: [
+        fact(FactPredicate.OCCULT, 'HUMAN'),
+        fact(FactPredicate.OCCULT, 'ALIEN'),
+        fact(FactPredicate.OCCULT_CURRENT, 'ALIEN'),
+      ],
+      hasDossier: false,
+    });
+    expect(alienForm).toContain('- you are an alien');
+    expect(alienForm).not.toContain('a alien');
+    expect(alienForm).not.toContain('human form');
+
+    const disguised = render({
+      selfFacts: [
+        fact(FactPredicate.OCCULT, 'HUMAN'),
+        fact(FactPredicate.OCCULT, 'ALIEN'),
+        fact(FactPredicate.OCCULT_CURRENT, 'HUMAN'),
+      ],
+      hasDossier: false,
+    });
+    expect(disguised).toContain('- you are an alien, in human form right now');
+    expect(disguised.match(/you are an alien/g)).toHaveLength(1);
+
+    const fairy = render({
+      selfFacts: [fact(FactPredicate.OCCULT, 'FAIRY'), fact(FactPredicate.OCCULT_CURRENT, 'HUMAN')],
+      hasDossier: false,
+    });
+    expect(fairy).toContain('- you are a fairy, in human form right now');
+  });
+
+  it('says nothing about occults to an ordinary Sim', () => {
+    const block = render({
+      selfFacts: [fact(FactPredicate.OCCULT, 'HUMAN'), fact(FactPredicate.OCCULT_CURRENT, 'HUMAN')],
+      hasDossier: false,
+    });
+    expect(block).not.toContain('human');
+    expect(block).not.toContain('you are a');
+  });
+
   it('says what a pet is in its own facts', () => {
     const block = render({ selfFacts: [fact(FactPredicate.SPECIES, 'CAT')], hasDossier: false });
     expect(block).toContain('- you are a cat');
