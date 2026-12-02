@@ -60,6 +60,27 @@ describe('how a pair stands, from the word table', () => {
     ]);
   });
 
+  // A romance bar under zero
+  it('says when the romance has cooled or gone sour, also beside an ex or a spouse', () => {
+    expect(said([], { friendship: 20, romance: -9 })).toEqual(['a friend']);
+    expect(said([], { friendship: 20, romance: -10 })).toEqual(['a friend', 'the romance between you has cooled']);
+    expect(said([], { friendship: 20, romance: -39 })).toEqual(['a friend', 'the romance between you has cooled']);
+    expect(said([], { friendship: 20, romance: -40 })).toEqual(['a friend', 'the romance between you has gone sour']);
+    // Elliot Chatman about Lillie, 2026-12-01: divorced, romance -100
+    const divorced = pairWords({ hasMet: true, friendship: 20, romance: -100, bits: ['HaveBeenRomantic'] }, 'divorced');
+    expect(divorced.status).toBe('your ex (you divorced)');
+    expect(divorced.words).toContain('the romance between you has gone sour');
+    const married = pairWords({ hasMet: true, friendship: 60, romance: -20, bits: ['romantic-Married'] });
+    expect(married.words).toContain('the romance between you has cooled');
+  });
+
+  it('leaves a cold romance to the game label when the pair has one', () => {
+    expect(said(['RomanticCombo_ItsComplicated'], { friendship: 20, romance: -50 })).not.toContain(
+      'the romance between you has gone sour',
+    );
+    expect(said(['RomanticCombo_Soulmates'], { romance: -15 })).toEqual(['your soulmate']);
+  });
+
   it('says only the strongest piece of history, and none for a spouse, fiance, soulmate or lover', () => {
     const history = ['HaveBeenRomantic', 'romantic_FirstKiss', 'romantic-HaveDoneWooHoo'];
     expect(said(history, { friendship: 20 })).toEqual(['a friend', 'you have slept together']);
@@ -90,7 +111,12 @@ describe('how a pair stands, from the word table', () => {
 
   it('a break-up with the romance under zero leaves no romance label', () => {
     const bits = ['romantic-Broken_Up', 'RomanticCombo_ItsComplicated', 'friendship-friend', 'HaveBeenRomantic'];
-    expect(said(bits, { romance: -20 })).toEqual(['your ex', 'a friend', 'you have romantic history']);
+    expect(said(bits, { romance: -20 })).toEqual([
+      'your ex',
+      'a friend',
+      'the romance between you has cooled',
+      'you have romantic history',
+    ]);
     expect(said(bits, { romance: 15 })).toEqual([
       'your ex',
       'a friend',

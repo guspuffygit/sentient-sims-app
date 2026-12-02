@@ -390,7 +390,10 @@ function personLine(
   const familyBit = person.facts.find((fact) => fact.predicate === FactPredicate.FAMILY_BIT)?.objectText;
   // A couple's standing is said once, first, in the word table's words
   const standing = standingOf(person.facts, familyBit);
-  const pair = person.relationship ? pairWords(person.relationship, standing, person.pronouns) : undefined;
+  const animal = speciesWord(species[person.simId]);
+  const pair = person.relationship
+    ? pairWords(person.relationship, standing, person.pronouns, { pet: isPet || Boolean(animal) })
+    : undefined;
   const status = pair?.status ?? (standing ? standingWords(standing, person.pronouns) : undefined);
   if (status) {
     parts.push(status);
@@ -433,7 +436,6 @@ function personLine(
   // how to SAY the name, not a fact about the relationship. So does the species: "Bosun
   // (dog, he/him)" is what keeps a pet from being written as a man. A person's life stage
   // rides there too: "Emma Vale (she/her, toddler)".
-  const animal = speciesWord(species[person.simId]);
   const stage = animal || isPet ? undefined : lifeStageTag(person.ageStage);
   const tags = [animal, person.pronouns, stage].filter(Boolean);
   const label = tags.length > 0 ? `${name} (${tags.join(', ')})` : name;

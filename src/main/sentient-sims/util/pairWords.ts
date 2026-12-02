@@ -133,7 +133,22 @@ function isLongTerm(feeling: string): boolean {
   return /_LT_/i.test(feeling);
 }
 
-export function pairWords(pair: PairView, knownStanding?: PairStanding, pronouns?: string): PairWords {
+// The romance bar under zero
+function cooledWords(romance: number): string | undefined {
+  if (romance <= -40) {
+    return 'the romance between you has gone sour';
+  }
+  return romance <= -10 ? 'the romance between you has cooled' : undefined;
+}
+
+// `other.pet`: the line is about an animal. A pet's friendship is its own bits (Friend, Good
+// Friend); the people's friendship bar stays at 0 for it and would read "an acquaintance".
+export function pairWords(
+  pair: PairView,
+  knownStanding?: PairStanding,
+  pronouns?: string,
+  other: { pet?: boolean } = {},
+): PairWords {
   const held = new Set((pair.bits ?? []).map((bit) => bit.trim().toLowerCase()));
   const has = (bit: string) => held.has(bit.toLowerCase());
   const firstHeld = (bits: string[]) => bits.find(has);
@@ -143,7 +158,7 @@ export function pairWords(pair: PairView, knownStanding?: PairStanding, pronouns
   const standing = STANDING_ORDER.find((candidate) => candidate === knownStanding || candidate === fromBits);
   const status = standing ? standingWords(standing, pronouns) : undefined;
   if (pair.hasMet === false && !standing) {
-    return { family: [], words: ['a stranger — chat to break the ice'] };
+    return { family: [], words: other.pet ? [] : ['a stranger — chat to break the ice'] };
   }
 
   const romance = pair.romance ?? 0;
@@ -158,7 +173,7 @@ export function pairWords(pair: PairView, knownStanding?: PairStanding, pronouns
   const friendsNow = friendshipBit
     ? FRIENDS_NOW_BITS.includes(friendshipBit)
     : typeof pair.friendship === 'number' && pair.friendship >= 15;
-  let friendship = said(friendshipBit) ?? friendshipWord(pair.friendship ?? 0);
+  let friendship = said(friendshipBit) ?? (other.pet ? '' : friendshipWord(pair.friendship ?? 0));
   // A strong label says more than a plain friendship word, and "an acquaintance" says
   // nothing about a spouse, a fiance or an ex. Best friends and bad terms are always said.
   const plain = PLAIN_FRIEND_WORDS.includes(friendship);
@@ -168,9 +183,10 @@ export function pairWords(pair: PairView, knownStanding?: PairStanding, pronouns
 
   const words: (string | undefined)[] = [said(strongBit), friendship, ...weakLabels];
 
-  // The romance bar's own word only where no label or status already says it
-  if (!strongBit && weakLabels.length === 0 && !status) {
-    words.push(romanceWord(romance));
+  // The romance bar's own word only where no label already says it. A status says the romance
+  // is there, never that it has gone cold, so the cold lines are said beside one.
+  if (!strongBit && weakLabels.length === 0) {
+    words.push(status ? undefined : romanceWord(romance), cooledWords(romance));
   }
 
   const committed = standing === 'spouse' || standing === 'fiance';

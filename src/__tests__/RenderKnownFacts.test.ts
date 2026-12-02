@@ -367,7 +367,7 @@ describe('renderKnownFacts', () => {
           simId: '700',
           name: 'Bosun',
           facts: [fact(FactPredicate.HOUSEHOLD_MEMBER, undefined, '700'), fact(FactPredicate.PET, undefined, '700')],
-          relationship: { hasMet: true, friendship: 80 },
+          relationship: { hasMet: true, friendship: 0, bits: ['simToPet_RelationshipBit_04_GoodFriend'] },
           pronouns: 'he/him',
         },
       ],
@@ -375,6 +375,32 @@ describe('renderKnownFacts', () => {
     expect(block).toContain('- Bosun (dog, he/him): your dog, a good friend');
     // "your dog" already says he lives here
     expect(block).not.toContain('you live together');
+  });
+
+  // Live 2026-12-01: "Winston (small dog, he/him): your small dog, an acquaintance". The game
+  // keeps a pet's friendship in its own bits and leaves the people's bar at 0.
+  it('never calls a pet an acquaintance or a stranger', () => {
+    const winston = (relationship: { hasMet: boolean; friendship?: number; bits?: string[] }, own = true) =>
+      render({
+        names: { ...names, '700': 'Winston' },
+        species: { '700': 'SMALLDOG' },
+        people: [
+          {
+            simId: '700',
+            name: 'Winston',
+            facts: own ? [fact(FactPredicate.PET, undefined, '700')] : [],
+            relationship,
+            pronouns: 'he/him',
+          },
+        ],
+      });
+    expect(winston({ hasMet: true, friendship: 0 })).toContain('- Winston (small dog, he/him): your small dog\n');
+    expect(winston({ hasMet: true, friendship: 0, bits: ['simToPet_RelationshipBit_03_Friend'] })).toContain(
+      '- Winston (small dog, he/him): your small dog, a friend',
+    );
+    // Somebody else's dog, barely met: no line at all
+    expect(winston({ hasMet: true, friendship: 0 }, false)).not.toContain('Winston');
+    expect(winston({ hasMet: false }, false)).not.toContain('stranger');
   });
 
   it('names an ex in the sim life', () => {
