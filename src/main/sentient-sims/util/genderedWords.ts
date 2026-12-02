@@ -6,6 +6,7 @@
 // [he/him, she/her]
 const GENDERED: Partial<Record<string, [string, string]>> = {
   'your spouse': ['your husband', 'your wife'],
+  'your partner': ['your boyfriend', 'your girlfriend'],
   'your fiance': ['your fiance', 'your fiancee'],
   'your ex-fiance': ['your ex-fiance', 'your ex-fiancee'],
 

@@ -391,15 +391,17 @@ describe('renderKnownFacts', () => {
       fact(FactPredicate.SIBLING, undefined, '500'),
       fact(FactPredicate.SPOUSE, undefined, '300'),
       fact(FactPredicate.EX_PARTNER, 'divorced', '700'),
+      fact(FactPredicate.STEADY, undefined, '800'),
     ];
-    const family = { '500': 'Liberty Lee', '300': 'Mackenzie Scott', '700': 'Bosun' };
+    const family = { '500': 'Liberty Lee', '300': 'Mackenzie Scott', '700': 'Bosun', '800': 'Summer Holiday' };
     const known = renderKnownFacts({
       selfFacts,
       people: [],
       told: [],
       names: family,
-      pronouns: { '500': 'she/her', '300': 'he/him' },
+      pronouns: { '500': 'she/her', '300': 'he/him', '800': 'she/her' },
     });
+    expect(known).toContain('- Summer Holiday is your girlfriend');
     expect(known).toContain('- Liberty Lee is your sister');
     expect(known).toContain('- Mackenzie Scott is your husband');
     expect(known).toContain('- Bosun is your ex (you divorced)');
@@ -407,6 +409,7 @@ describe('renderKnownFacts', () => {
     const unknown = renderKnownFacts({ selfFacts, people: [], told: [], names: family });
     expect(unknown).toContain('- Liberty Lee is your sibling');
     expect(unknown).toContain('- Mackenzie Scott is your husband or wife');
+    expect(unknown).toContain('- Summer Holiday is your partner');
   });
 
   it('puts reward traits with the personality and a child phase on its own line', () => {

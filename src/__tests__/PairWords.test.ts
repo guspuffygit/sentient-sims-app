@@ -324,6 +324,22 @@ describe('a person line in <KNOWN_FACTS>', () => {
     );
   });
 
+  it('says boyfriend or girlfriend by the other Sim, and partner when that is unknown', () => {
+    const dating = { hasMet: true, friendship: 60, romance: 70 };
+    expect(line([edge(FactPredicate.STEADY)], dating, { pronouns: 'she/her' })).toBe(
+      '- Tessa Vale (she/her): your girlfriend, a good friend',
+    );
+    expect(line([edge(FactPredicate.STEADY)], dating, { pronouns: 'he/him' })).toBe(
+      '- Tessa Vale (he/him): your boyfriend, a good friend',
+    );
+    expect(line([edge(FactPredicate.FAMILY_BIT, 'romantic-Significant_Other')], dating, { pronouns: 'she/her' })).toBe(
+      '- Tessa Vale (she/her): your girlfriend, a good friend',
+    );
+    expect(line([edge(FactPredicate.STEADY)], dating, { pronouns: 'they/them' })).toBe(
+      '- Tessa Vale (they/them): your partner, a good friend',
+    );
+  });
+
   it('says a fiance and a partner from the facts alone', () => {
     expect(line([edge(FactPredicate.FIANCE)])).toBe('- Tessa Vale: your fiance');
     expect(line([edge(FactPredicate.STEADY)], { hasMet: true, friendship: 60, romance: 70 })).toBe(

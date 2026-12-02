@@ -204,7 +204,7 @@ function selfLine(
     case FactPredicate.FIANCE:
       return `you are engaged to ${name(fact.objectSimId)}`;
     case FactPredicate.STEADY:
-      return `${name(fact.objectSimId)} is your partner`;
+      return `${name(fact.objectSimId)} is ${role('your partner')}`;
     case FactPredicate.EX_PARTNER:
       return `${name(fact.objectSimId)} is your ex${fact.objectText === 'divorced' ? ' (you divorced)' : ''}`;
     default:
