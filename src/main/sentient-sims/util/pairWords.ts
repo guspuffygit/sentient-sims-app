@@ -96,6 +96,8 @@ const HISTORY_BITS = [
 
 const ALWAYS_SAID = ['romantic-HasBeenUnfaithful', 'romantic_Target_CheatedWith_Actor'];
 
+const LATE_SPOUSE_BIT = 'romantic_Target_IsLateSpouseOf_Actor';
+
 // A pair has one dynamic; the first found is said
 const FAMILY_DYNAMICS = [
   'familyTrope_close',
@@ -174,14 +176,15 @@ export function pairWords(
     ? FRIENDS_NOW_BITS.includes(friendshipBit)
     : typeof pair.friendship === 'number' && pair.friendship >= 15;
   let friendship = said(friendshipBit) ?? (other.pet ? '' : friendshipWord(pair.friendship ?? 0));
-  // A strong label says more than a plain friendship word, and "an acquaintance" says
-  // nothing about a spouse, a fiance or an ex. Best friends and bad terms are always said.
+  const lateSpouse = has(LATE_SPOUSE_BIT) ? genderedWords(said(LATE_SPOUSE_BIT) ?? '', pronouns) : undefined;
+  // A strong label says more than a plain friendship word, and "an acquaintance" says nothing
+  // about a spouse, a late spouse, a fiance or an ex. Best friends and bad terms are always said.
   const plain = PLAIN_FRIEND_WORDS.includes(friendship);
-  if (plain && (strongBit || (status && friendship === 'an acquaintance'))) {
+  if (plain && (strongBit || ((status || lateSpouse) && friendship === 'an acquaintance'))) {
     friendship = '';
   }
 
-  const words: (string | undefined)[] = [said(strongBit), friendship, ...weakLabels];
+  const words: (string | undefined)[] = [lateSpouse, said(strongBit), friendship, ...weakLabels];
 
   // The romance bar's own word only where no label already says it. A status says the romance
   // is there, never that it has gone cold, so the cold lines are said beside one.

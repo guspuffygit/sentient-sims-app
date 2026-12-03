@@ -60,6 +60,25 @@ describe('how a pair stands, from the word table', () => {
     ]);
   });
 
+  it('says a late husband or wife, and leaves widow and widower to it', () => {
+    // Desmond Calloway about Margo, read from the running game on 2026-12-02
+    const bits = ['romantic_Target_IsLateSpouseOf_Actor', 'romantic-Widower', 'friendship-acquaintances'];
+    const about = (pronouns?: string) => pairWords({ hasMet: true, friendship: 5, bits }, undefined, pronouns).words;
+    expect(about('she/her')).toEqual(['your late wife']);
+    expect(about('he/him')).toEqual(['your late husband']);
+    expect(about()).toEqual(['your late spouse']);
+    expect(said(['romantic-Widow', 'friendship-friend'])).toEqual(['a friend']);
+
+    // Both ghosts and engaged again: the fiancee comes first
+    const engaged = pairWords(
+      { hasMet: true, friendship: 90, romance: 90, bits: [...bits, 'romantic-Engaged'] },
+      undefined,
+      'she/her',
+    );
+    expect(engaged.status).toBe('your fiancee');
+    expect(engaged.words[0]).toBe('your late wife');
+  });
+
   // A romance bar under zero
   it('says when the romance has cooled or gone sour, also beside an ex or a spouse', () => {
     expect(said([], { friendship: 20, romance: -9 })).toEqual(['a friend']);

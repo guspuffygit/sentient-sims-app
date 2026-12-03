@@ -63,6 +63,6 @@ describe('the relationship bit word table', () => {
         'romantic-ExchangedNumbers',
       ]),
     );
-    expect(silent).toHaveLength(15);
+    expect(silent).toHaveLength(18);
   });
 });

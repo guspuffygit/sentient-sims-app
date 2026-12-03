@@ -12,6 +12,13 @@ export const BIT_WORDS: Record<string, string> = {
   'romantic-Broken_Up': 'your ex',
   'romantic-Broken_Up_Engaged': 'your ex-fiance',
   'HaveBeenExes': 'your ex',
+  // Said through the couple's standing ("your boyfriend"), never from the bit
+  'romantic-Significant_Other': '',
+  // Held by the one who lives on, about the spouse who died. The game hands a widow and a
+  // widower their own bit beside it; "your late wife" already says it.
+  'romantic_Target_IsLateSpouseOf_Actor': 'your late spouse',
+  'romantic-Widow': '',
+  'romantic-Widower': '',
 
   // Romance: the relationship panel's label
   'RomanticCombo_Soulmates': 'your soulmate',

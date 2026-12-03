@@ -9,6 +9,7 @@ const GENDERED: Partial<Record<string, [string, string]>> = {
   'your partner': ['your boyfriend', 'your girlfriend'],
   'your fiance': ['your fiance', 'your fiancee'],
   'your ex-fiance': ['your ex-fiance', 'your ex-fiancee'],
+  'your late spouse': ['your late husband', 'your late wife'],
 
   'your sibling': ['your brother', 'your sister'],
   'your half sibling': ['your half brother', 'your half sister'],
