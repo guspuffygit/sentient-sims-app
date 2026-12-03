@@ -134,6 +134,15 @@ describe('how a pair stands, from the word table', () => {
     expect(said([...past, 'romantic-Married', 'friendship-good_friends'])).toEqual(['your spouse', 'a good friend']);
   });
 
+  it('says "your ex" once when the pair has broken up', () => {
+    const divorced = pairWords({ hasMet: true, friendship: 20, bits: ['HaveBeenExes'] }, 'divorced', 'she/her');
+    expect(divorced.status).toBe('your ex (you divorced)');
+    expect(divorced.words).not.toContain('your ex');
+    const exFiance = pairWords({ hasMet: true, friendship: 20, bits: ['romantic-Broken_Up_Engaged', 'HaveBeenExes'] });
+    expect(exFiance.status).toBe('your ex-fiance');
+    expect(exFiance.words).not.toContain('your ex');
+  });
+
   it('a break-up with the romance under zero leaves no romance label', () => {
     const bits = ['romantic-Broken_Up', 'RomanticCombo_ItsComplicated', 'friendship-friend', 'HaveBeenRomantic'];
     expect(said(bits, { romance: -20 })).toEqual([

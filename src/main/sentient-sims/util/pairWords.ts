@@ -201,7 +201,8 @@ export function pairWords(
   // The past is said only where the present disagrees with it
   if (!together) {
     words.push(said(has('lifeMilestoneBit_FellInLove') ? 'lifeMilestoneBit_FellInLove' : undefined));
-    words.push(said(has('HaveBeenExes') ? 'HaveBeenExes' : undefined));
+    // A break-up status already says "your ex"
+    words.push(said(has('HaveBeenExes') && !brokenUp ? 'HaveBeenExes' : undefined));
   }
   if (!friendsNow && has('bit_NoLongerFriends')) {
     words.push(said('bit_NoLongerFriends'));
