@@ -33,8 +33,13 @@ describe('how a pair stands, from the word table', () => {
 
   it('a strong label replaces a plain friendship word and keeps a best friend', () => {
     const soulmates = ['RomanticCombo_Soulmates', 'HaveBeenRomantic', 'bit_NoLongerFriends', 'HasBeenFriends'];
-    expect(said([...soulmates, 'friendship-good_friends'])).toEqual(['your soulmate']);
-    expect(said([...soulmates, 'friendship-good_friends', 'friendship-bff'])).toEqual(['your soulmate', 'your BFF']);
+    expect(said([...soulmates, 'friendship-good_friends'])).toEqual(['your soulmate', 'you have romantic history']);
+    // "your soulmate, your BFF" alone read as just friends
+    expect(said([...soulmates, 'friendship-good_friends', 'friendship-bff'])).toEqual([
+      'your soulmate',
+      'your BFF',
+      'you have romantic history',
+    ]);
     expect(said(['RomanticCombo_Lovebirds', 'friendship-friend', 'romantic_FirstKiss'])).toEqual([
       "you're in the early stages of dating and feel very affectionate towards them",
       'you have kissed',
@@ -100,7 +105,7 @@ describe('how a pair stands, from the word table', () => {
     expect(said(['RomanticCombo_Soulmates'], { romance: -15 })).toEqual(['your soulmate']);
   });
 
-  it('says only the strongest piece of history, and none for a spouse, fiance, soulmate or lover', () => {
+  it('says only the strongest piece of history, and none for a spouse, fiance or lover', () => {
     const history = ['HaveBeenRomantic', 'romantic_FirstKiss', 'romantic-HaveDoneWooHoo'];
     expect(said(history, { friendship: 20 })).toEqual(['a friend', 'you have slept together']);
     expect(said([...history, 'romantic-HaveDoneWooHoo_Recently'], { friendship: 20 })).toEqual([
@@ -114,6 +119,7 @@ describe('how a pair stands, from the word table', () => {
     expect(said([...history, 'romantic-Married'], { friendship: 60 })).toEqual(['your spouse', 'a good friend']);
     expect(said([...history, 'romantic-Engaged'], { friendship: 60 })).toEqual(['your fiance', 'a good friend']);
     expect(said([...history, 'RomanticCombo_Lovers'])).toEqual(['your lover']);
+    expect(said([...history, 'RomanticCombo_Soulmates'])).toEqual(['your soulmate', 'you have slept together']);
   });
 
   it('says the past only where the present disagrees', () => {

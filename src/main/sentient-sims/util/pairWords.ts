@@ -192,9 +192,9 @@ export function pairWords(
     words.push(status ? undefined : romanceWord(romance), cooledWords(romance));
   }
 
+  // "Your soulmate" can read as a friendship, so a soulmate keeps the history
   const committed = standing === 'spouse' || standing === 'fiance';
-  const closest = strongBit === 'RomanticCombo_Soulmates' || strongBit === 'RomanticCombo_Lovers';
-  if (!committed && !closest) {
+  if (!committed && strongBit !== 'RomanticCombo_Lovers') {
     words.push(said(firstHeld(HISTORY_BITS)));
   }
 
