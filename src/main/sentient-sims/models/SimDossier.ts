@@ -22,6 +22,9 @@ export type DossierRelationship = {
   friendship?: number;
   romance?: number;
   bits?: string[];
+  // What this Sim FEELS about the other one right now: its live sentiment tracks, strongest
+  // first, each named by its sentiment bit. Sent from dossier version 2.
+  feelings?: string[];
 };
 
 export type SimDossier = {

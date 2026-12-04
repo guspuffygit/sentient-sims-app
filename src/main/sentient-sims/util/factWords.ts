@@ -505,6 +505,7 @@ export function familyBitWords(bit: string): string {
     // as "your brother sister" in every live facts block until 2026-09-04
     brothersister: 'their sibling',
     brotherorsister: 'their sibling',
+    halfsibling: 'their half sibling',
     grandparent: 'their grandparent',
     grandchild: 'their grandchild',
     auntuncle: 'their aunt or uncle',

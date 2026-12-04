@@ -12,29 +12,35 @@
 export type LifeStageWords = {
   // What the facts block says: "you are <phrase>"
   phrase: string;
+  // The stage beside somebody else's name: "Emma Vale (she/her, toddler)"
+  tag: string;
   // Words any of which count as the Sim naming this stage
   accept: string[];
 };
 
 export const LIFE_STAGE_WORDS: Record<string, LifeStageWords> = {
-  BABY: { phrase: 'a baby', accept: ['baby', 'infant'] },
-  INFANT: { phrase: 'an infant', accept: ['infant', 'baby'] },
-  TODDLER: { phrase: 'a toddler', accept: ['toddler', 'little', 'two', 'three'] },
-  CHILD: { phrase: 'a child (school age)', accept: ['child', 'kid', 'little', 'school'] },
+  BABY: { phrase: 'a baby', tag: 'baby', accept: ['baby', 'infant'] },
+  INFANT: { phrase: 'an infant', tag: 'infant', accept: ['infant', 'baby'] },
+  TODDLER: { phrase: 'a toddler', tag: 'toddler', accept: ['toddler', 'little', 'two', 'three'] },
+  CHILD: { phrase: 'a child (school age)', tag: 'child', accept: ['child', 'kid', 'little', 'school'] },
   TEEN: {
     phrase: 'a teenager (high school age)',
+    tag: 'teenager',
     accept: ['teen', 'teenager', 'high school', 'seventeen', 'sixteen'],
   },
   YOUNGADULT: {
     phrase: 'a young adult (your twenties)',
+    tag: 'young adult',
     accept: ['young adult', 'twenties', 'young', 'just started out'],
   },
   ADULT: {
     phrase: 'an adult (your thirties or forties)',
+    tag: 'adult',
     accept: ['adult', 'middle', 'thirties', 'forties', 'grown'],
   },
   ELDER: {
     phrase: 'an elder (retirement age)',
+    tag: 'elder',
     accept: [
       'elder',
       'older',
@@ -72,6 +78,13 @@ export function lifeStagePhrase(stage?: string): string | undefined {
     return undefined;
   }
   return lookup(stage)?.phrase ?? stage.toLowerCase();
+}
+
+export function lifeStageTag(stage?: string): string | undefined {
+  if (!stage) {
+    return undefined;
+  }
+  return lookup(stage)?.tag ?? stage.toLowerCase();
 }
 
 export function lifeStageAcceptWords(stage?: string): string[] {

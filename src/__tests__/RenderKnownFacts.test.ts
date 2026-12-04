@@ -229,6 +229,30 @@ describe('renderKnownFacts', () => {
     expect(block).toContain('People in your life:');
   });
 
+  it('leaves out one note that is too long and keeps the lines after it', () => {
+    const lifePeople = [
+      { simId: '500', name: 'Liberty Lee', facts: [], relationship: { hasMet: true, friendship: 50 } },
+    ];
+    const longNote = fact(FactPredicate.NOTE, 'a very long note the player wrote '.repeat(80));
+    const block = render({ selfFacts: [...summerFacts, longNote], lifePeople });
+    expect(block).not.toContain('a very long note');
+    expect(block).toContain('your personality: Cheerful');
+    expect(block).toContain('People in your life:');
+    expect(block).toContain('- Liberty Lee');
+    expect(block.length).toBeLessThanOrEqual(DEFAULT_FACTS_MAX_CHARS + '<KNOWN_FACTS>\n\n</KNOWN_FACTS>'.length);
+  });
+
+  it('writes no heading for a section with no line that fits', () => {
+    const lifePeople = [
+      { simId: '500', name: 'Liberty Lee', facts: [], relationship: { hasMet: true, friendship: 50 } },
+    ];
+    // Room for everything about Summer and the next heading, not for the line under it
+    const aboutHer = render().split('\n').slice(1, -1).join('\n').length + 1;
+    const block = render({ lifePeople, maxChars: aboutHer + 'People in your life:'.length + 5 });
+    expect(block).toContain('your personality: Cheerful');
+    expect(block).not.toContain('People in your life:');
+  });
+
   it('returns nothing at all when there is nothing to say', () => {
     expect(renderKnownFacts({ selfFacts: [], people: [], told: [], names })).toBe('');
   });
@@ -343,7 +367,7 @@ describe('renderKnownFacts', () => {
           simId: '700',
           name: 'Bosun',
           facts: [fact(FactPredicate.HOUSEHOLD_MEMBER, undefined, '700'), fact(FactPredicate.PET, undefined, '700')],
-          relationship: { hasMet: true, friendship: 80 },
+          relationship: { hasMet: true, friendship: 0, bits: ['simToPet_RelationshipBit_04_GoodFriend'] },
           pronouns: 'he/him',
         },
       ],
@@ -353,12 +377,65 @@ describe('renderKnownFacts', () => {
     expect(block).not.toContain('you live together');
   });
 
+  // Live 2026-12-01: "Winston (small dog, he/him): your small dog, an acquaintance". The game
+  // keeps a pet's friendship in its own bits and leaves the people's bar at 0.
+  it('never calls a pet an acquaintance or a stranger', () => {
+    const winston = (relationship: { hasMet: boolean; friendship?: number; bits?: string[] }, own = true) =>
+      render({
+        names: { ...names, '700': 'Winston' },
+        species: { '700': 'SMALLDOG' },
+        people: [
+          {
+            simId: '700',
+            name: 'Winston',
+            facts: own ? [fact(FactPredicate.PET, undefined, '700')] : [],
+            relationship,
+            pronouns: 'he/him',
+          },
+        ],
+      });
+    expect(winston({ hasMet: true, friendship: 0 })).toContain('- Winston (small dog, he/him): your small dog\n');
+    expect(winston({ hasMet: true, friendship: 0, bits: ['simToPet_RelationshipBit_03_Friend'] })).toContain(
+      '- Winston (small dog, he/him): your small dog, a friend',
+    );
+    // Somebody else's dog, barely met: no line at all
+    expect(winston({ hasMet: true, friendship: 0 }, false)).not.toContain('Winston');
+    expect(winston({ hasMet: false }, false)).not.toContain('stranger');
+  });
+
   it('names an ex in the sim life', () => {
     const block = render({
       selfFacts: [fact(FactPredicate.EX_PARTNER, 'broke up', '500')],
       hasDossier: false,
     });
-    expect(block).toContain('- Liberty Lee is your ex (you broke up)');
+    expect(block).toContain('- Liberty Lee is your ex');
+    expect(block).not.toContain('you broke up');
+  });
+
+  it('gives family named only in "About you" their gendered word', () => {
+    const selfFacts = [
+      fact(FactPredicate.SIBLING, undefined, '500'),
+      fact(FactPredicate.SPOUSE, undefined, '300'),
+      fact(FactPredicate.EX_PARTNER, 'divorced', '700'),
+      fact(FactPredicate.STEADY, undefined, '800'),
+    ];
+    const family = { '500': 'Liberty Lee', '300': 'Mackenzie Scott', '700': 'Bosun', '800': 'Summer Holiday' };
+    const known = renderKnownFacts({
+      selfFacts,
+      people: [],
+      told: [],
+      names: family,
+      pronouns: { '500': 'she/her', '300': 'he/him', '800': 'she/her' },
+    });
+    expect(known).toContain('- Summer Holiday is your girlfriend');
+    expect(known).toContain('- Liberty Lee is your sister');
+    expect(known).toContain('- Mackenzie Scott is your husband');
+    expect(known).toContain('- Bosun is your ex (you divorced)');
+    // Unknown pronouns keep the plain words
+    const unknown = renderKnownFacts({ selfFacts, people: [], told: [], names: family });
+    expect(unknown).toContain('- Liberty Lee is your sibling');
+    expect(unknown).toContain('- Mackenzie Scott is your husband or wife');
+    expect(unknown).toContain('- Summer Holiday is your partner');
   });
 
   it('puts reward traits with the personality and a child phase on its own line', () => {
@@ -405,6 +482,47 @@ describe('renderKnownFacts', () => {
     expect(block).toContain('- your turn-ons: Broke');
     expect(block).toContain('- your turn-offs: Green hair');
     expect(block).not.toContain('Cooking, Broke');
+  });
+
+  // The game keeps what a Sim is (OCCULT) apart from the form they wear now (OCCULT_CURRENT)
+  it('tells an alien they are an alien, in either form', () => {
+    const alienForm = render({
+      selfFacts: [
+        fact(FactPredicate.OCCULT, 'HUMAN'),
+        fact(FactPredicate.OCCULT, 'ALIEN'),
+        fact(FactPredicate.OCCULT_CURRENT, 'ALIEN'),
+      ],
+      hasDossier: false,
+    });
+    expect(alienForm).toContain('- you are an alien');
+    expect(alienForm).not.toContain('a alien');
+    expect(alienForm).not.toContain('human form');
+
+    const disguised = render({
+      selfFacts: [
+        fact(FactPredicate.OCCULT, 'HUMAN'),
+        fact(FactPredicate.OCCULT, 'ALIEN'),
+        fact(FactPredicate.OCCULT_CURRENT, 'HUMAN'),
+      ],
+      hasDossier: false,
+    });
+    expect(disguised).toContain('- you are an alien, in human form right now');
+    expect(disguised.match(/you are an alien/g)).toHaveLength(1);
+
+    const fairy = render({
+      selfFacts: [fact(FactPredicate.OCCULT, 'FAIRY'), fact(FactPredicate.OCCULT_CURRENT, 'HUMAN')],
+      hasDossier: false,
+    });
+    expect(fairy).toContain('- you are a fairy, in human form right now');
+  });
+
+  it('says nothing about occults to an ordinary Sim', () => {
+    const block = render({
+      selfFacts: [fact(FactPredicate.OCCULT, 'HUMAN'), fact(FactPredicate.OCCULT_CURRENT, 'HUMAN')],
+      hasDossier: false,
+    });
+    expect(block).not.toContain('human');
+    expect(block).not.toContain('you are a');
   });
 
   it('says what a pet is in its own facts', () => {
