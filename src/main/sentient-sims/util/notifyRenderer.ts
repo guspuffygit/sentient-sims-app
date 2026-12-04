@@ -5,7 +5,13 @@ import { InteractionEventResult } from '../models/InteractionEventResult';
 import { DatabaseSession } from '../models/DatabaseSession';
 import { DeleteMemoryRequest } from '../models/GetMemoryRequest';
 import { sendModNotification } from '../websocketServer';
-import { ModWebsocketMessageType, ModWebsocketNotificationType, SceneEndedReason } from '../models/ModWebsocketMessage';
+import {
+  ModSceneLineReveal,
+  ModWebsocketMessageType,
+  ModWebsocketNotificationType,
+  SceneEndedReason,
+} from '../models/ModWebsocketMessage';
+import { completeWordTimes, wordStartsMs } from '../voice/lineTiming';
 import { CaughtError } from '../models/CaughtError';
 import { ClockState } from '../models/ModLogWebsocketMessage';
 import { OnlineMappingType } from '../models/MappingSource';
@@ -228,6 +234,43 @@ export function notifySceneStopAll() {
   notifyAllWindows('scene-stop-all');
 }
 
+// The renderer's word timing for a line as it starts playing: per-codepoint start times
+// from ElevenLabs (charMs, a prefix while the line streams) or ready-made word times
+// (wordMs, synthesized for Kokoro), plus when and how fast playback started. `partial`
+// says more timing will follow in an update; the mod holds the line open until one
+// arrives with it false.
+export type LineRevealInput = {
+  charMs?: number[];
+  wordMs?: number[];
+  partial: boolean;
+  startedAtMs: number;
+  rate: number;
+  source: 'elevenlabs' | 'estimate';
+};
+
+// The reveal the mod gets for a line, or undefined when there is nothing to time it by.
+// The words are counted on the neutralized text, which is what the mod shows
+// (neutralizeMarkup swaps one codepoint for one codepoint, so boundaries agree). A final
+// list that stops short of the last word is filled out, so no word stays hidden.
+export function sceneLineReveal(
+  text: string,
+  reveal: LineRevealInput | undefined,
+  followsClock: boolean,
+): ModSceneLineReveal | undefined {
+  if (!reveal) return undefined;
+  const shown = neutralizeMarkup(text);
+  const wordMs = reveal.wordMs ?? wordStartsMs(shown, reveal.charMs ?? []).word_ms;
+  if (wordMs.length === 0 && !reveal.partial) return undefined;
+  return {
+    word_ms: reveal.partial ? wordMs : completeWordTimes(shown, wordMs),
+    started_at_ms: reveal.startedAtMs,
+    rate: reveal.rate,
+    follows_clock: followsClock,
+    partial: reveal.partial,
+    source: reveal.source,
+  };
+}
+
 // Called as each scene line starts playing so the in-game subtitle appears in step
 // with the voice playback; the preamble (the scene's driving action) heads each
 // line's subtitle section in-game
@@ -237,8 +280,11 @@ export function sendSceneLineToMod(
     voiced?: boolean;
     sceneId?: string;
     participantSimIds?: string[];
+    reveal?: LineRevealInput;
+    followsClock?: boolean;
   },
 ) {
+  const reveal = sceneLineReveal(line.text, line.reveal, line.followsClock !== false);
   sendModNotification({
     type: ModWebsocketMessageType.SCENE_LINE,
     speaker: line.speaker,
@@ -256,6 +302,34 @@ export function sendSceneLineToMod(
     // More of this same line follows (a long reply aired in sentence chunks): the mod
     // keeps the mouth open through the gap instead of closing it at this chunk's end
     continues: line.continues,
+    // When each word is spoken, so the mod reveals the subtitle with the voice; absent
+    // when nothing times the line (no audio, or timing that did not match the text)
+    ...(reveal ? { reveal } : {}),
+  });
+}
+
+// What a streamed line reports after it started: the characters timed so far, and
+// whether more will follow
+export type LineRevealUpdateInput = { charMs: number[]; partial: boolean };
+
+// More of a streamed line's word times: the first line of a scene starts playing before
+// ElevenLabs has timed all of it, so its scene_line went out partial and this fills it in.
+// The closing update (partial false) names every word, timed or not: the mod skips an
+// update with no times, and the line must not stay open.
+export function sendSceneLineRevealUpdateToMod(
+  line: DialogueLine & { sceneId?: string; reveal: LineRevealUpdateInput },
+) {
+  const text = neutralizeMarkup(line.text);
+  const wordMs = wordStartsMs(text, line.reveal.charMs).word_ms;
+  sendModNotification({
+    type: ModWebsocketMessageType.SCENE_LINE_REVEAL_UPDATE,
+    speaker: line.speaker,
+    text,
+    scene_id: line.sceneId,
+    reveal: {
+      word_ms: line.reveal.partial ? wordMs : completeWordTimes(text, wordMs),
+      partial: line.reveal.partial,
+    },
   });
 }
 

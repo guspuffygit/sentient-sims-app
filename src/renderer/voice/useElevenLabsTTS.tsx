@@ -14,15 +14,38 @@ import { defaultElevenLabsTTSSettings, ElevenLabsTTSSettings } from 'main/sentie
 import {
   buildElevenLabsLineRequest,
   elevenLabsLineText,
+  ndjsonTimestampChunks,
+  parseTimestampsJson,
+  timestampChunkAudio,
   usesDialogueEndpoint,
 } from 'main/sentient-sims/clients/ElevenLabsTTSRequest';
 import { elevenLabsErrorMessage } from 'main/sentient-sims/clients/ElevenLabsError';
 import { DialogueLine } from 'main/sentient-sims/formatter/PromptFormatter';
+import {
+  alignmentToCharMs,
+  ElevenLabsAlignment,
+  emptyAlignment,
+  mergeChunkAlignment,
+  toArrayBuffer,
+} from 'main/sentient-sims/voice/lineTiming';
 import { AudioPlaybackHandle, PlaybackOptions, playAudioStream, playAudioUrl } from './audioPlayback';
 import { pacedDelay } from './playbackClock';
-import { SpeakOptions, TTSHook } from './TTSHook';
+import { streamedReveal } from './streamedReveal';
+import { LineReveal, LineRevealUpdate, SpeakOptions, TTSHook } from './TTSHook';
 
 type LineContext = { previousText?: string; nextText?: string };
+
+// A fetched line: its audio as an object URL and, when the with-timestamps endpoint
+// answered, the start time of every codepoint of the line's text
+type LineAudio = { url: string; charMs: number[] | null };
+
+// A streamed line with timestamps: the audio bytes to play and the alignment as it grows.
+// onTiming fires after every chunk with the codepoint times so far (null from the chunk
+// where the alignment stops matching the text) and once more with final = true at the end.
+type TimedStream = {
+  bytes: ReadableStream<Uint8Array>;
+  onTiming: (listener: (charMs: number[] | null, final: boolean) => void) => void;
+};
 
 export function useElevenLabsTTS(): TTSHook {
   const aiSettings = useAISettings();
@@ -40,7 +63,7 @@ export function useElevenLabsTTS(): TTSHook {
   // v4 goes to Text to Dialogue (one line per request, neighbours as context); every
   // other model to Text to Speech. Both builders return the full URL, /stream included.
   const buildRequest = useCallback(
-    (text: string, voiceId: string, context?: LineContext, stream?: boolean) =>
+    (text: string, voiceId: string, context?: LineContext, stream?: boolean, timestamps?: boolean) =>
       buildElevenLabsLineRequest({
         text,
         voiceId,
@@ -50,6 +73,7 @@ export function useElevenLabsTTS(): TTSHook {
         previousText: context?.previousText,
         nextText: context?.nextText,
         stream,
+        timestamps,
       }),
     [elevenLabsEndpointSetting.value, elevenLabsKeySetting.value, elevenLabsTTSSettings.value],
   );
@@ -75,6 +99,40 @@ export function useElevenLabsTTS(): TTSHook {
     [buildRequest, elevenLabsTTSSettings.value.model, endpointName],
   );
 
+  // The buffered with-timestamps call: the audio plus when each character of the line
+  // is spoken, so the mod can reveal the words with the voice. Any failure there falls
+  // back to the plain audio call (a line is never silent for want of timing).
+  const fetchLineAudio = useCallback(
+    async (sentText: string, lineText: string, voiceId: string, context?: LineContext): Promise<LineAudio> => {
+      try {
+        const { url, headers, body } = buildRequest(sentText, voiceId, context, false, true);
+        const startedAt = Date.now();
+        log.info(
+          `[TTS] ElevenLabs timestamps request voice=${voiceId} model=${elevenLabsTTSSettings.value.model} endpoint=${endpointName} chars=${sentText.length}`,
+        );
+        const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
+        if (!response.ok) {
+          throw new Error(elevenLabsErrorMessage(response.status, await response.text().catch(() => '')));
+        }
+        const chunk = parseTimestampsJson(await response.json());
+        if (chunk.bytes.length === 0) {
+          throw new Error('with-timestamps response carried no audio');
+        }
+        const charMs = alignmentToCharMs(chunk.alignment, sentText, lineText);
+        log.info(
+          `[TTS] ElevenLabs timestamps response voice=${voiceId} status=${response.status} in ${Date.now() - startedAt}ms aligned=${charMs ? charMs.length : 'none'}`,
+        );
+        return { url: URL.createObjectURL(new Blob([toArrayBuffer(chunk.bytes)], { type: 'audio/mpeg' })), charMs };
+      } catch (err: unknown) {
+        log.warn(
+          `[TTS] ElevenLabs timestamps failed, fetching plain audio: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        return { url: await fetchAudioUrl(sentText, voiceId, context), charMs: null };
+      }
+    },
+    [buildRequest, fetchAudioUrl, elevenLabsTTSSettings.value.model, endpointName],
+  );
+
   // The /stream endpoint starts returning audio bytes ~0.6-0.8s in even on v3 (vs ~2-4s
   // for the whole file), so the first spoken line can start playing 1-3s sooner.
   const fetchAudioStream = useCallback(
@@ -95,6 +153,59 @@ export function useElevenLabsTTS(): TTSHook {
       }
 
       return response.body;
+    },
+    [buildRequest, elevenLabsTTSSettings.value.model, endpointName],
+  );
+
+  // The streamed with-timestamps call: JSON chunks, each with audio bytes and the
+  // alignment of the characters they cover. The bytes go to the player as they arrive;
+  // the alignment accumulates and is reported after every chunk.
+  const fetchAudioTimestampStream = useCallback(
+    async (sentText: string, lineText: string, voiceId: string, context?: LineContext): Promise<TimedStream> => {
+      const { url, headers, body } = buildRequest(sentText, voiceId, context, true, true);
+      const startedAt = Date.now();
+      log.info(
+        `[TTS] ElevenLabs timestamps stream request voice=${voiceId} model=${elevenLabsTTSSettings.value.model} endpoint=${endpointName} chars=${sentText.length}`,
+      );
+      const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
+      log.info(
+        `[TTS] ElevenLabs timestamps stream first byte voice=${voiceId} status=${response.status} in ${Date.now() - startedAt}ms`,
+      );
+      if (!response.ok || !response.body) {
+        throw new Error(elevenLabsErrorMessage(response.status, await response.text().catch(() => '')));
+      }
+
+      const acc: ElevenLabsAlignment = emptyAlignment();
+      let listener: ((charMs: number[] | null, final: boolean) => void) | undefined;
+      let chunks = 0;
+      const report = (final: boolean) => {
+        const charMs = alignmentToCharMs(acc, sentText, lineText);
+        if (final) {
+          log.info(
+            `[TTS] ElevenLabs timestamps stream done voice=${voiceId} chunks=${chunks} aligned=${charMs ? charMs.length : 'none'}`,
+          );
+        }
+        listener?.(charMs, final);
+      };
+      const bytes = timestampChunkAudio(
+        response.body.pipeThrough(ndjsonTimestampChunks()),
+        (chunk) => {
+          chunks += 1;
+          if (chunk.alignment) {
+            mergeChunkAlignment(acc, chunk.alignment);
+          }
+          report(false);
+        },
+        () => {
+          report(true);
+        },
+      );
+      return {
+        bytes,
+        onTiming: (next) => {
+          listener = next;
+        },
+      };
     },
     [buildRequest, elevenLabsTTSSettings.value.model, endpointName],
   );
@@ -148,9 +259,10 @@ export function useElevenLabsTTS(): TTSHook {
   const speakLines = useCallback(
     async (
       lines: DialogueLine[],
-      onLineStart?: (line: DialogueLine, voiced: boolean) => void,
+      onLineStart?: (line: DialogueLine, voiced: boolean, reveal?: LineReveal) => void,
       onLineEnd?: (line: DialogueLine) => void,
       shouldContinue?: (nextIndex: number, entries: DialogueLine[]) => boolean,
+      onLineRevealUpdate?: (line: DialogueLine, reveal: LineRevealUpdate) => void,
     ): Promise<void> => {
       setError(undefined);
       playSessionRef.current += 1;
@@ -175,20 +287,78 @@ export function useElevenLabsTTS(): TTSHook {
       // Conversation pacing: each line runs for exactly its audio's duration. The first
       // line streams (playback starts on the first audio chunk); later lines prefetch
       // as full files while the previous line plays, so lines flow back-to-back.
-      const fetchLine = (index: number): Promise<string | null> => {
+      const fetchLine = (index: number): Promise<LineAudio | null> => {
         const line = speakable[index];
-        return fetchAudioUrl(lineText(line), lineVoice(line), lineContext(index)).catch((err: unknown) => {
+        return fetchLineAudio(lineText(line), line.text, lineVoice(line), lineContext(index)).catch((err: unknown) => {
           const errorMessage = `TTS request failed: ${err instanceof Error ? err.message : String(err)}`;
           log.error(errorMessage);
           setError(errorMessage);
           return null;
         });
       };
-      const audioPromises: (Promise<string | null> | undefined)[] = [];
+      const audioPromises: (Promise<LineAudio | null> | undefined)[] = [];
       const startFetch = (index: number) => {
         if (index > 0 && index < speakable.length && !audioPromises[index]) {
           audioPromises[index] = fetchLine(index);
         }
+      };
+
+      // Streams a line with timestamps: the subtitle starts with the words timed so far
+      // (partial) and grows as chunks arrive, then is closed once, at the stream's end or
+      // the line's, whichever comes first. Returns false when the timestamps stream could
+      // not be opened (the caller falls back).
+      const playTimedStream = async (line: DialogueLine, index: number): Promise<boolean> => {
+        let timed: TimedStream;
+        try {
+          timed = await fetchAudioTimestampStream(lineText(line), line.text, lineVoice(line), lineContext(index));
+        } catch (err: unknown) {
+          log.warn(
+            `[TTS] ElevenLabs timestamps stream failed, streaming plain audio: ${err instanceof Error ? err.message : String(err)}`,
+          );
+          return false;
+        }
+        if (playSessionRef.current !== session) {
+          timed.bytes.cancel().catch(() => {});
+          return true;
+        }
+        const timing = streamedReveal();
+        // An object, not a bare boolean: the flag is set inside the onStart callback and
+        // read after, which TS's flow analysis would otherwise fold to "never started"
+        const state = { started: false };
+        timed.onTiming((charMs, final) => {
+          const update = timing.report(charMs, final, playSessionRef.current === session);
+          if (update) {
+            onLineRevealUpdate?.(line, update);
+          }
+        });
+        try {
+          await playStream(timed.bytes, {
+            followsClock: line.followsClock,
+            onStart: (start) => {
+              state.started = true;
+              const first = timing.start();
+              onLineStart?.(
+                line,
+                true,
+                first
+                  ? { ...first, startedAtMs: start.startedAtMs, rate: start.rate, source: 'elevenlabs' }
+                  : undefined,
+              );
+            },
+          });
+        } finally {
+          if (!state.started) {
+            // The stream never played (an error before the first sample): the subtitle
+            // still shows, unvoiced
+            onLineStart?.(line, false);
+          }
+          const closing = timing.end();
+          if (closing) {
+            onLineRevealUpdate?.(line, closing);
+          }
+          onLineEnd?.(line);
+        }
+        return true;
       };
 
       for (let i = 0; i < speakable.length; i += 1) {
@@ -201,18 +371,28 @@ export function useElevenLabsTTS(): TTSHook {
         let played = false;
         if (i === 0) {
           try {
-            const stream = await fetchAudioStream(lineText(speakable[0]), lineVoice(speakable[0]), lineContext(0));
-            if (playSessionRef.current !== session) {
-              stream.cancel().catch(() => {});
-              break;
+            played = await playTimedStream(speakable[0], 0);
+            if (!played) {
+              const stream = await fetchAudioStream(lineText(speakable[0]), lineVoice(speakable[0]), lineContext(0));
+              if (playSessionRef.current !== session) {
+                stream.cancel().catch(() => {});
+                break;
+              }
+              const state = { started: false };
+              try {
+                await playStream(stream, {
+                  followsClock: speakable[0].followsClock,
+                  onStart: () => {
+                    state.started = true;
+                    onLineStart?.(speakable[0], true);
+                  },
+                });
+              } finally {
+                if (!state.started) onLineStart?.(speakable[0], false);
+                onLineEnd?.(speakable[0]);
+              }
+              played = true;
             }
-            onLineStart?.(speakable[0], true);
-            try {
-              await playStream(stream, { followsClock: speakable[0].followsClock });
-            } finally {
-              onLineEnd?.(speakable[0]);
-            }
-            played = true;
           } catch (err: any) {
             // Fall back to the buffered path below
             const errorMessage = `TTS stream failed, retrying buffered: ${err instanceof Error ? err.message : String(err)}`;
@@ -223,24 +403,46 @@ export function useElevenLabsTTS(): TTSHook {
 
         if (!played) {
           if (!audioPromises[i]) audioPromises[i] = fetchLine(i);
-          const audioUrl = (await audioPromises[i]) ?? null;
+          const audio = (await audioPromises[i]) ?? null;
           if (playSessionRef.current !== session) {
-            if (audioUrl) URL.revokeObjectURL(audioUrl);
+            if (audio) URL.revokeObjectURL(audio.url);
             break;
           }
 
-          onLineStart?.(speakable[i], audioUrl !== null);
+          const state = { started: false };
           try {
-            if (audioUrl) {
+            if (audio) {
               try {
-                await playUrl(audioUrl, { followsClock: speakable[i].followsClock });
+                // The subtitle appears when the first sample sounds, with the line's
+                // word timing when it has one
+                await playUrl(audio.url, {
+                  followsClock: speakable[i].followsClock,
+                  onStart: (start) => {
+                    state.started = true;
+                    onLineStart?.(
+                      speakable[i],
+                      true,
+                      audio.charMs
+                        ? {
+                            charMs: audio.charMs,
+                            partial: false,
+                            startedAtMs: start.startedAtMs,
+                            rate: start.rate,
+                            source: 'elevenlabs',
+                          }
+                        : undefined,
+                    );
+                  },
+                });
               } catch (err: any) {
                 const errorMessage = `TTS playback failed: ${err instanceof Error ? err.message : String(err)}`;
                 log.error(errorMessage);
                 setError(errorMessage);
               }
+              if (!state.started) onLineStart?.(speakable[i], false);
             } else {
               // No audio to time the subtitle — hold for its reading time instead
+              onLineStart?.(speakable[i], false);
               await pacedDelay(sceneLineReadingHoldMs(speakable[i].text));
             }
           } finally {
@@ -258,16 +460,17 @@ export function useElevenLabsTTS(): TTSHook {
       }
 
       // Release any prefetched audio that never played (cancelled session)
-      const leftovers = await Promise.allSettled(audioPromises.filter(Boolean) as Promise<string | null>[]);
+      const leftovers = await Promise.allSettled(audioPromises.filter(Boolean) as Promise<LineAudio | null>[]);
       leftovers.forEach((settled) => {
         if (settled.status === 'fulfilled' && settled.value && playSessionRef.current !== session) {
-          URL.revokeObjectURL(settled.value);
+          URL.revokeObjectURL(settled.value.url);
         }
       });
     },
     [
-      fetchAudioUrl,
+      fetchLineAudio,
       fetchAudioStream,
+      fetchAudioTimestampStream,
       playUrl,
       playStream,
       elevenLabsTTSSettings.value.voice,

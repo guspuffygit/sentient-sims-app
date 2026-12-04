@@ -119,4 +119,27 @@ describe('the audio player and the game clock', () => {
     expect(source?.playbackRate.value).toBe(1);
     setClockState(running);
   });
+
+  it('reports the start of a clip: its length, and the rate it really plays at', async () => {
+    const { playAudioUrl } = await import('renderer/voice/audioPlayback');
+    const { currentRate, setClockState } = await import('renderer/voice/playbackClock');
+
+    setClockState(speed3);
+    const starts: { startedAtMs: number; rate: number; durationMs?: number }[] = [];
+    const onStart = (start: (typeof starts)[number]) => {
+      starts.push(start);
+    };
+
+    const before = Date.now();
+    await playAudioUrl('blob:line', 1, { onStart });
+    await playAudioUrl('blob:test', 1, { followsClock: false, onStart });
+
+    expect(starts).toHaveLength(2);
+    expect(starts[0].rate).toBe(currentRate());
+    expect(starts[0].rate).not.toBe(1);
+    expect(starts[0].durationMs).toBe(1000);
+    expect(starts[0].startedAtMs).toBeGreaterThanOrEqual(before);
+    expect(starts[1].rate).toBe(1);
+    setClockState(running);
+  });
 });
