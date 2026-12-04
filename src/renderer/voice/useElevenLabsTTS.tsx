@@ -2,6 +2,7 @@ import { useState, useCallback, useRef } from 'react';
 import log from 'electron-log';
 import { useAISettings } from 'renderer/providers/AISettingsProvider';
 import { SettingsEnum } from 'main/sentient-sims/models/SettingsEnum';
+import { isSpeakable } from 'main/sentient-sims/util/voiceTags';
 import {
   defaultElevenLabsEndpoint,
   sceneChunkGapMs,
@@ -17,7 +18,6 @@ import {
 } from 'main/sentient-sims/clients/ElevenLabsTTSRequest';
 import { elevenLabsErrorMessage } from 'main/sentient-sims/clients/ElevenLabsError';
 import { DialogueLine } from 'main/sentient-sims/formatter/PromptFormatter';
-import { isSpeakable } from 'main/sentient-sims/util/voiceTags';
 import { AudioPlaybackHandle, PlaybackOptions, playAudioStream, playAudioUrl } from './audioPlayback';
 import { pacedDelay } from './playbackClock';
 import { SpeakOptions, TTSHook } from './TTSHook';

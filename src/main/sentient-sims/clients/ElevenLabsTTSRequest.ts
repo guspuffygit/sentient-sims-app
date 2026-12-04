@@ -1,10 +1,10 @@
 import { DialogueLine } from '../formatter/PromptFormatter';
+import { stripVoiceTags } from '../util/voiceTags';
 import {
   defaultElevenLabsVoiceSettings,
   ElevenLabsSpeechModel,
   ElevenLabsTTSSettings,
 } from '../models/ElevenLabsTTSSettings';
-import { stripVoiceTags } from '../util/voiceTags';
 
 export type ElevenLabsSpeechRequest = {
   url: string;
