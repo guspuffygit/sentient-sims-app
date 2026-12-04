@@ -2,6 +2,7 @@ import { useState, useCallback, useRef } from 'react';
 import log from 'electron-log';
 import { useAISettings } from 'renderer/providers/AISettingsProvider';
 import { SettingsEnum } from 'main/sentient-sims/models/SettingsEnum';
+import { isSpeakable } from 'main/sentient-sims/util/voiceTags';
 import {
   defaultElevenLabsEndpoint,
   sceneChunkGapMs,
@@ -155,7 +156,7 @@ export function useElevenLabsTTS(): TTSHook {
       playSessionRef.current += 1;
       const session = playSessionRef.current;
 
-      const speakable = lines.filter((line) => line.text.trim());
+      const speakable = lines.filter(isSpeakable);
 
       const lineText = (line: DialogueLine): string => elevenLabsLineText(line, elevenLabsTTSSettings.value.model);
       const lineVoice = (line: DialogueLine): string => {
