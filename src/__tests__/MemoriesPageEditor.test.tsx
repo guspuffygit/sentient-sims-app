@@ -10,6 +10,9 @@ import { mockApiContext, randomString } from './util';
 const backend = vi.hoisted(() => ({
   ctx: undefined as ApiContext | undefined,
   showMessage: undefined as ((message: string, severity?: string) => void) | undefined,
+  // A memory id whose read is held back until release() is called
+  heldId: undefined as string | undefined,
+  release: undefined as (() => void) | undefined,
 }));
 
 function repository() {
@@ -29,12 +32,17 @@ vi.mock('main/sentient-sims/clients/SentientSimsAppClient', () => ({
   SentientSimsAppClient: class {
     memories = {
       getMemories: () => Promise.resolve(overTheWire(repository().getMemories())),
-      getMemory: (id: string) => {
+      getMemory: async (id: string) => {
+        if (id === backend.heldId) {
+          await new Promise<void>((resolve) => {
+            backend.release = resolve;
+          });
+        }
         try {
-          return Promise.resolve(overTheWire(repository().getMemory({ id })));
+          return overTheWire(repository().getMemory({ id }));
         } catch (err) {
           // The controller answers a failed read with an error body, not a rejection
-          return Promise.resolve({ error: String(err) });
+          return { error: String(err) };
         }
       },
       updateMemory: (memory: MemoryEntity) => {
@@ -163,6 +171,8 @@ describe('Memories page editor', () => {
     ctx.db.loadDatabase({ sessionId: randomString(), saveId: '1' });
     backend.ctx = ctx;
     backend.showMessage = vi.fn();
+    backend.heldId = undefined;
+    backend.release = undefined;
 
     // An outcome row: no content, its text sits in the AI-only observation
     ctx.memoryRepository.createMemory({
@@ -227,6 +237,23 @@ describe('Memories page editor', () => {
     const [outcome, thought] = storedRows();
     expect(outcome).toEqual({ ...outcomeBefore, observation: 'Marisol could not shower: the water is off.' });
     expect(thought).toEqual(thoughtBefore);
+  });
+
+  it('keeps the memory clicked last when an earlier read answers late', async () => {
+    const [outcome] = storedRows();
+    backend.heldId = outcome.id;
+
+    await click(listRows()[0]);
+    await click(listRows()[1]);
+    expect(editorField('Content')?.props.value).toEqual(THOUGHT);
+
+    await act(() => {
+      backend.release?.();
+    });
+    await settle();
+
+    expect(editorField('Content')?.props.value).toEqual(THOUGHT);
+    expect(editorField('Observation (Shown only to the AI)')).toBeUndefined();
   });
 
   it('does not open the editor when the stored memory cannot be read', async () => {
