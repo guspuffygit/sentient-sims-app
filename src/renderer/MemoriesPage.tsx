@@ -14,6 +14,7 @@ import { MemoryEditInput } from './components/MemoryEditInput';
 import { rendererTiers } from './tiers/merge';
 import { useDebugMode } from './providers/DebugModeProvider';
 import { useWebsocket } from './providers/WebsocketProvider';
+import { useSnackBar } from './providers/SnackBarProvider';
 import { SentientSimsAppClient } from 'main/sentient-sims/clients/SentientSimsAppClient';
 
 // DEV: the pipeline behind a memory ("View Prompt")
@@ -59,6 +60,18 @@ export function memoryNameTag(
   return `${leadName}:`;
 }
 
+// The list holds display copies (an empty content filled from the AI-only notes, angle
+// brackets swapped), and Save writes every field back. So the editor works on the stored
+// row, keeping only the list row's name tags: the saved memory is sent back to the list.
+export function memoryForEditing(listed: MemoryEntity, stored: MemoryEntity): MemoryEntity {
+  return {
+    ...stored,
+    owner_participant_id: listed.owner_participant_id,
+    owner_name: listed.owner_name,
+    participant_names: listed.participant_names,
+  };
+}
+
 export default function MemoriesPage() {
   const textareaRef = useRef<HTMLDivElement>(null);
   const [memories, setMemories] = useState<MemoryEntity[]>([]);
@@ -72,6 +85,9 @@ export default function MemoriesPage() {
   const debugMode = useDebugMode();
   const [copiedSnackbar, setCopiedSnackbar] = useState(false);
   const [traceOpen, setTraceOpen] = useState(false);
+  const { showMessage } = useSnackBar();
+  // Counts editor opens and closes, so a stored row that arrives late is dropped
+  const editorRequestRef = useRef(0);
 
   const copyInteractionName = (name: string) => {
     void navigator.clipboard.writeText(name);
@@ -155,16 +171,35 @@ export default function MemoriesPage() {
   const handleSetSelectedMemory = useCallback(
     (index: number) => {
       setTraceOpen(false);
-      if (index < 0) {
+      editorRequestRef.current += 1;
+      const request = editorRequestRef.current;
+      const listed = index < 0 ? undefined : memories[index];
+      if (!listed?.id) {
         setEditedMemory(null);
-      } else {
-        setEditedMemory({
-          memory: memories[index],
-          index,
-        });
+        return;
       }
+
+      client.memories
+        .getMemory(listed.id)
+        .then((stored) => {
+          if (request !== editorRequestRef.current) {
+            return undefined;
+          }
+          if (stored.id !== listed.id) {
+            throw new Error(`Memory ${listed.id} was not returned`);
+          }
+          setEditedMemory({ memory: memoryForEditing(listed, stored), index });
+          return stored;
+        })
+        .catch((error: unknown) => {
+          log.error('Error opening memory for editing', error);
+          if (request === editorRequestRef.current) {
+            setEditedMemory(null);
+            showMessage('Could not open that memory.', 'error');
+          }
+        });
     },
-    [memories],
+    [memories, showMessage],
   );
 
   useEffect(() => {
