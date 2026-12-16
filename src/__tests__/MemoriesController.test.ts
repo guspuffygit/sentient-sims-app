@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import { Server } from 'http';
 import { runApi } from 'main/sentient-sims/api';
+import { ParticipantDTO } from 'main/sentient-sims/db/dto/ParticipantDTO';
 import { MemoryEntity } from 'main/sentient-sims/db/entities/MemoryEntity';
 import { mockApiContext } from './util';
 
@@ -69,5 +70,39 @@ describe('MemoriesController', () => {
   it('ignores an empty or unknown exclude list', async () => {
     expect(await eventTypes('?exclude_event_types=')).toEqual(['outcome', 'interaction', 'chat']);
     expect(await eventTypes('?exclude_event_types=nothing_like_this')).toEqual(['outcome', 'interaction', 'chat']);
+  });
+
+  it('keeps the diary and thoughts of another Sim out of the list of the Sim named in participant_id', async () => {
+    const [milo, tessa] = ctx.participantRepository.getParticipants([
+      { id: '71', fullName: 'Milo Calder' },
+      { id: '72', fullName: 'Tessa Calder' },
+    ]);
+    const write = (event_type: string, content: string, participants: ParticipantDTO[], owner?: string) =>
+      ctx.memoryRepository.createMemory({
+        memory: { location_id: 2, content, event_type },
+        participants,
+        index: owner ? { owner } : undefined,
+      });
+    write('reflection', 'Milo Calder (diary): Tessa and I planted tomatoes.', [milo, tessa], '71');
+    write('reflection', 'Tessa Calder (diary): Milo drowned the tomatoes.', [milo, tessa], '72');
+    write('monologue', 'Milo Calder (thinking): The soil looks dry again.', [tessa, milo]);
+    write('reflection', 'I left the garden with mixed feelings.', [milo, tessa]);
+    write('reflection', 'I slept badly.', [tessa]);
+    write('interaction', 'Milo Calder waters the garden with Tessa Calder.', [milo, tessa]);
+
+    const listOf = async (id: string) => {
+      const res = await fetch(`${apiUrl}/memories?participant_id=${id}`);
+      return ((await res.json()) as MemoryEntity[]).map((memory) => memory.content);
+    };
+    expect(await listOf('71')).toEqual([
+      'Milo Calder (diary): Tessa and I planted tomatoes.',
+      'Milo Calder (thinking): The soil looks dry again.',
+      'Milo Calder waters the garden with Tessa Calder.',
+    ]);
+    expect(await listOf('72')).toEqual([
+      'Tessa Calder (diary): Milo drowned the tomatoes.',
+      'I slept badly.',
+      'Milo Calder waters the garden with Tessa Calder.',
+    ]);
   });
 });

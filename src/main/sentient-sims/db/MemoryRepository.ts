@@ -19,6 +19,24 @@ import {
   trigramJaccard,
 } from '../util/memoryHygiene';
 
+// A diary entry or thought names everyone who was there, and belongs to one of them: its owner.
+// Without an owner it belongs to its only Sim, or to the one its text opens with
+// ("Milo Calder (thinking): ..."). Takes the Sim's id three times.
+const notAnotherSimsInnerRowSql = `
+  event_type IS NULL
+  OR event_type NOT IN ('reflection', 'thought', 'monologue')
+  OR EXISTS (SELECT 1 FROM memory_index WHERE memory_id = memory.id AND owner_participant_id = ?)
+  OR (
+    NOT EXISTS (SELECT 1 FROM memory_index WHERE memory_id = memory.id AND owner_participant_id IS NOT NULL)
+    AND (
+      NOT EXISTS (SELECT 1 FROM memory_participants WHERE memory_id = memory.id AND participant_id != ?)
+      OR EXISTS (
+        SELECT 1 FROM participant
+        WHERE participant.id = ? AND substr(memory.content, 1, length(name) + 2) = name || ' ('
+      )
+    )
+  )`;
+
 export class MemoryRepository extends Repository {
   // The db layer can't depend on services, so annotation (importance/embedding into
   // memory_index) hooks in via this callback, wired up by ApiContext. Must never throw.
@@ -101,8 +119,10 @@ export class MemoryRepository extends Repository {
       values.push(...exclude);
     }
     if (participantId !== undefined) {
+      const sim = BigInt(participantId);
       conditions.push('id IN (SELECT memory_id FROM memory_participants WHERE participant_id = ?)');
-      values.push(BigInt(participantId));
+      conditions.push(`(${notAnotherSimsInnerRowSql})`);
+      values.push(sim, sim, sim, sim);
     }
     const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
     const memories = this.dbService

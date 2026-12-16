@@ -306,6 +306,8 @@ describe('Memories page Sim picker', () => {
   const JULIO = { id: '12', fullName: 'Julio Brewer' };
   const ALMA = { id: '13', fullName: 'Alma Ortiz' };
 
+  const EVERYONE = 'Everyone (all memories)';
+
   function remember(content: string, ...sims: { id: string; fullName: string }[]) {
     return repository().createMemory({
       memory: { location_id: 7, content, event_type: 'interaction' },
@@ -317,9 +319,9 @@ describe('Memories page Sim picker', () => {
     return page().findAll((node) => node.props.getOptionLabel !== undefined)[0];
   }
 
-  async function pick(name: string | null) {
+  async function pick(name: string) {
     const options = picker().props.options as { name: string }[];
-    const option = name === null ? null : options.find((sim) => sim.name === name);
+    const option = options.find((sim) => sim.name === name);
     await act(() => {
       (picker().props.onChange as (event: unknown, value: unknown) => void)({}, option);
     });
@@ -375,12 +377,12 @@ describe('Memories page Sim picker', () => {
 
   it('starts on everyone and offers the Sims A to Z', () => {
     expect((picker().props.options as { name: string }[]).map((sim) => sim.name)).toEqual([
-      'Everyone',
+      EVERYONE,
       'Alma Ortiz',
       'Julio Brewer',
       'Marisol Vega',
     ]);
-    expect((picker().props.value as { name: string }).name).toBe('Everyone');
+    expect((picker().props.value as { name: string }).name).toBe(EVERYONE);
     expect(shown()).toHaveLength(3);
   });
 
@@ -388,12 +390,13 @@ describe('Memories page Sim picker', () => {
     await pick('Marisol Vega');
     expect(shown()).toEqual(['Marisol waters the garden.', 'Marisol and Julio argue about rent.']);
 
-    await pick('Everyone');
+    await pick(EVERYONE);
     expect(shown()).toHaveLength(3);
 
     await pick('Julio Brewer');
-    await pick(null);
+    await click(button('Show everyone'));
     expect(shown()).toHaveLength(3);
+    expect(button('Show everyone')).toBeUndefined();
   });
 
   it('keeps the picker when the picked Sim has no memories', async () => {
@@ -401,7 +404,7 @@ describe('Memories page Sim picker', () => {
 
     expect(shown()).toEqual([]);
     expect(JSON.stringify(renderer?.toJSON())).toContain('No memories of Alma Ortiz yet');
-    await pick('Everyone');
+    await pick(EVERYONE);
     expect(shown()).toHaveLength(3);
   });
 
@@ -446,7 +449,7 @@ describe('Memories page Sim picker', () => {
 
     backend.ctx?.participantRepository.deleteParticipant({ id: MARISOL.id });
     await push('onDatabaseLoaded');
-    expect((picker().props.value as { name: string }).name).toBe('Everyone');
+    expect((picker().props.value as { name: string }).name).toBe(EVERYONE);
     expect(shown()).toHaveLength(3);
   });
 
