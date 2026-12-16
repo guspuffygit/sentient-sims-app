@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import log from 'electron-log';
-import { MemoryEntity } from '../db/entities/MemoryEntity';
+import { keepUntouchedText, MemoryEntity } from '../db/entities/MemoryEntity';
 import { CreateMemoryRequest } from '../models/GetMemoryRequest';
 import { DatabaseNotLoadedError } from '../exceptions/DatabaseNotLoadedError';
 import { ApiContext } from '../services/ApiContext';
@@ -60,7 +60,8 @@ export class MemoriesController {
       const memory = req.body as MemoryEntity;
       memory.id = memoryId;
 
-      this.ctx.memoryRepository.updateMemory(memory);
+      const stored = this.storedMemory(memoryId);
+      this.ctx.memoryRepository.updateMemory(stored ? keepUntouchedText(memory, stored) : memory);
       return res.json({
         text: `Updated memory with id ${memory.id}`,
       });
@@ -69,6 +70,16 @@ export class MemoriesController {
       return res.json({ error: errorMessage(err) });
     }
   };
+
+  // Undefined for a row that was never stored: the in-game window also lists live lines
+  private storedMemory(id: string): MemoryEntity | undefined {
+    try {
+      return this.ctx.memoryRepository.getMemory({ id });
+    } catch (err) {
+      log.debug(`No stored memory ${id} to compare an edit with`, err);
+      return undefined;
+    }
+  }
 
   createMemory = (req: Request, res: Response) => {
     try {
