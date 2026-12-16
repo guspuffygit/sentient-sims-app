@@ -21,7 +21,7 @@ describe('MemoriesController', () => {
     rows.forEach(([event_type, content]) => {
       ctx.memoryRepository.createMemory({
         memory: { location_id: 1, content, event_type },
-        participants: [{ id: '128937674' }],
+        participants: [{ id: '128937674' }, ...(event_type === 'interaction' ? [{ id: '5' }] : [])],
       });
     });
   });
@@ -53,6 +53,17 @@ describe('MemoriesController', () => {
     expect(await eventTypes('?exclude_event_types=outcome')).toEqual(['interaction', 'chat']);
     expect(await eventTypes('?exclude_event_types=outcome,chat')).toEqual(['interaction']);
     expect(await eventTypes('?exclude_event_types=outcome&exclude_event_types=chat')).toEqual(['interaction']);
+  });
+
+  it('returns only the memories of the Sim named in participant_id', async () => {
+    expect(await eventTypes('?participant_id=128937674')).toEqual(['outcome', 'interaction', 'chat']);
+    expect(await eventTypes('?participant_id=5')).toEqual(['interaction']);
+    expect(await eventTypes('?participant_id=6')).toEqual([]);
+  });
+
+  it('combines participant_id with exclude_event_types', async () => {
+    expect(await eventTypes('?participant_id=128937674&exclude_event_types=outcome')).toEqual(['interaction', 'chat']);
+    expect(await eventTypes('?participant_id=5&exclude_event_types=interaction')).toEqual([]);
   });
 
   it('ignores an empty or unknown exclude list', async () => {

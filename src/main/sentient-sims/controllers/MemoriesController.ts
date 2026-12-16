@@ -41,7 +41,11 @@ export class MemoriesController {
 
   getMemories = (req: Request, res: Response) => {
     try {
-      const result = this.ctx.memoryRepository.getMemories(excludedEventTypes(req.query.exclude_event_types));
+      const participantId = req.query.participant_id;
+      const result = this.ctx.memoryRepository.getMemories(
+        excludedEventTypes(req.query.exclude_event_types),
+        typeof participantId === 'string' ? participantId : undefined,
+      );
       return res.json(result);
     } catch (err) {
       if (err instanceof DatabaseNotLoadedError) {

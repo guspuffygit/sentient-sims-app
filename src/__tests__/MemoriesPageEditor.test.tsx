@@ -13,6 +13,13 @@ const backend = vi.hoisted(() => ({
   // A memory id whose read is held back until release() is called
   heldId: undefined as string | undefined,
   release: undefined as (() => void) | undefined,
+  // A participant id whose list is held back the same way
+  heldSim: undefined as string | undefined,
+  // The app's pushes to the page, by the name the page listens under
+  push: new Map<string, (event: unknown, payload?: unknown) => void>(),
+}));
+const snackBar = vi.hoisted(() => ({
+  showMessage: (message: string, severity?: string) => backend.showMessage?.(message, severity),
 }));
 
 function repository() {
@@ -31,7 +38,15 @@ function overTheWire<T>(value: T): T {
 vi.mock('main/sentient-sims/clients/SentientSimsAppClient', () => ({
   SentientSimsAppClient: class {
     memories = {
-      getMemories: () => Promise.resolve(overTheWire(repository().getMemories())),
+      getMemories: async (participantId?: string) => {
+        const rows = overTheWire(repository().getMemories([], participantId));
+        if (participantId !== undefined && participantId === backend.heldSim) {
+          await new Promise<void>((resolve) => {
+            backend.release = resolve;
+          });
+        }
+        return rows;
+      },
       getMemory: async (id: string) => {
         if (id === backend.heldId) {
           await new Promise<void>((resolve) => {
@@ -51,14 +66,16 @@ vi.mock('main/sentient-sims/clients/SentientSimsAppClient', () => ({
       },
       deleteMemory: () => Promise.resolve({ text: 'deleted' }),
     };
+
+    participant = {
+      getParticipants: () => Promise.resolve(overTheWire(backend.ctx?.participantRepository.getAllParticipants())),
+    };
   },
 }));
 vi.mock('renderer/providers/WebsocketProvider', () => ({ useWebsocket: () => ({ status: { mod: true } }) }));
 vi.mock('renderer/providers/DebugModeProvider', () => ({ useDebugMode: () => ({ isEnabled: false }) }));
 vi.mock('renderer/providers/SnackBarProvider', () => ({
-  useSnackBar: () => ({
-    showMessage: (message: string, severity?: string) => backend.showMessage?.(message, severity),
-  }),
+  useSnackBar: () => snackBar,
 }));
 vi.mock('renderer/tiers/merge', () => ({ rendererTiers: {} }));
 
@@ -71,9 +88,18 @@ vi.mock('@mui/material', async () => {
     return Component;
   };
   return Object.fromEntries(
-    ['Box', 'Button', 'Card', 'CardActions', 'CardContent', 'Chip', 'Snackbar', 'TextField', 'Typography'].map(
-      (name) => [name, standIn(name)],
-    ),
+    [
+      'Autocomplete',
+      'Box',
+      'Button',
+      'Card',
+      'CardActions',
+      'CardContent',
+      'Chip',
+      'Snackbar',
+      'TextField',
+      'Typography',
+    ].map((name) => [name, standIn(name)]),
   );
 });
 vi.mock('renderer/AppCard', async () => {
@@ -83,7 +109,7 @@ vi.mock('renderer/AppCard', async () => {
       h(Fragment, null, children as never, cardActions as never),
   };
 });
-vi.mock('renderer/components/EmptyState', () => ({ EmptyState: () => null }));
+vi.mock('renderer/components/EmptyState', () => ({ EmptyState: ({ title }: { title: string }) => title }));
 vi.mock('@mui/icons-material/ContentCopy', () => ({ default: () => null }));
 vi.mock('@mui/icons-material/Visibility', () => ({ default: () => null }));
 vi.mock('@mui/icons-material/SportsEsportsOutlined', () => ({ default: () => null }));
@@ -155,15 +181,22 @@ describe('Memories page editor', () => {
 
   beforeEach(async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-    const listener = () => () => {};
+    backend.push.clear();
+    const listener = (name: string) => (callback: (event: unknown, payload?: unknown) => void) => {
+      backend.push.set(name, callback);
+      return () => {};
+    };
     vi.stubGlobal('window', {
-      electron: {
-        onNewMemoryAdded: listener,
-        onDatabaseLoaded: listener,
-        onDatabaseUnloaded: listener,
-        onMemoryDeleted: listener,
-        onMemoryEdited: listener,
-      },
+      electron: Object.fromEntries(
+        [
+          'onNewMemoryAdded',
+          'onDatabaseLoaded',
+          'onDatabaseUnloaded',
+          'onMemoryDeleted',
+          'onMemoryEdited',
+          'onSimsChanged',
+        ].map((name) => [name, listener(name)]),
+      ),
     });
 
     const ctx = mockApiContext();
@@ -172,6 +205,7 @@ describe('Memories page editor', () => {
     backend.ctx = ctx;
     backend.showMessage = vi.fn();
     backend.heldId = undefined;
+    backend.heldSim = undefined;
     backend.release = undefined;
 
     // An outcome row: no content, its text sits in the AI-only observation
@@ -264,6 +298,173 @@ describe('Memories page editor', () => {
 
     expect(button('Save')).toBeUndefined();
     expect(backend.showMessage).toHaveBeenCalledWith('Could not open that memory.', 'error');
+  });
+});
+
+describe('Memories page Sim picker', () => {
+  const MARISOL = { id: '11', fullName: 'Marisol Vega' };
+  const JULIO = { id: '12', fullName: 'Julio Brewer' };
+  const ALMA = { id: '13', fullName: 'Alma Ortiz' };
+
+  function remember(content: string, ...sims: { id: string; fullName: string }[]) {
+    return repository().createMemory({
+      memory: { location_id: 7, content, event_type: 'interaction' },
+      participants: backend.ctx?.participantRepository.getParticipants(sims) ?? [],
+    });
+  }
+
+  function picker(): ReactTestInstance {
+    return page().findAll((node) => node.props.getOptionLabel !== undefined)[0];
+  }
+
+  async function pick(name: string | null) {
+    const options = picker().props.options as { name: string }[];
+    const option = name === null ? null : options.find((sim) => sim.name === name);
+    await act(() => {
+      (picker().props.onChange as (event: unknown, value: unknown) => void)({}, option);
+    });
+    await settle();
+  }
+
+  async function push(name: string, payload?: unknown) {
+    await act(() => {
+      backend.push.get(name)?.({}, payload);
+    });
+    await settle();
+  }
+
+  function shown(): string[] {
+    return listRows().map((row) => (row.props.children as unknown[])[1] as string);
+  }
+
+  beforeEach(async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    backend.push.clear();
+    const listener = (name: string) => (callback: (event: unknown, payload?: unknown) => void) => {
+      backend.push.set(name, callback);
+      return () => {};
+    };
+    vi.stubGlobal('window', { electron: new Proxy({}, { get: (_target, name) => listener(String(name)) }) });
+
+    const ctx = mockApiContext();
+    fs.mkdirSync(ctx.directory.getSentientSimsFolder(), { recursive: true });
+    ctx.db.loadDatabase({ sessionId: randomString(), saveId: '1' });
+    backend.ctx = ctx;
+    backend.showMessage = vi.fn();
+    backend.heldId = undefined;
+    backend.heldSim = undefined;
+    backend.release = undefined;
+
+    ctx.participantRepository.getParticipants([MARISOL, JULIO, ALMA]);
+    remember('Marisol waters the garden.', MARISOL);
+    remember('Marisol and Julio argue about rent.', MARISOL, JULIO);
+    remember('Julio naps on the sofa.', JULIO);
+
+    const MemoriesPage = (await import('renderer/MemoriesPage')).default;
+    await act(() => {
+      renderer = create(createElement(MemoriesPage));
+    });
+    await settle();
+  });
+
+  afterEach(() => {
+    renderer?.unmount();
+    renderer = undefined;
+    vi.unstubAllGlobals();
+  });
+
+  it('starts on everyone and offers the Sims A to Z', () => {
+    expect((picker().props.options as { name: string }[]).map((sim) => sim.name)).toEqual([
+      'Everyone',
+      'Alma Ortiz',
+      'Julio Brewer',
+      'Marisol Vega',
+    ]);
+    expect((picker().props.value as { name: string }).name).toBe('Everyone');
+    expect(shown()).toHaveLength(3);
+  });
+
+  it('shows only the memories the picked Sim is part of, and everyone again', async () => {
+    await pick('Marisol Vega');
+    expect(shown()).toEqual(['Marisol waters the garden.', 'Marisol and Julio argue about rent.']);
+
+    await pick('Everyone');
+    expect(shown()).toHaveLength(3);
+
+    await pick('Julio Brewer');
+    await pick(null);
+    expect(shown()).toHaveLength(3);
+  });
+
+  it('keeps the picker when the picked Sim has no memories', async () => {
+    await pick('Alma Ortiz');
+
+    expect(shown()).toEqual([]);
+    expect(JSON.stringify(renderer?.toJSON())).toContain('No memories of Alma Ortiz yet');
+    await pick('Everyone');
+    expect(shown()).toHaveLength(3);
+  });
+
+  it('adds a new memory to the list only when the picked Sim is in it', async () => {
+    await pick('Marisol Vega');
+
+    await push('onNewMemoryAdded', remember('Julio burns the toast.', JULIO));
+    expect(shown()).toHaveLength(2);
+
+    await push('onNewMemoryAdded', remember('Marisol laughs at the toast.', MARISOL));
+    expect(shown()).toEqual([
+      'Marisol waters the garden.',
+      'Marisol and Julio argue about rent.',
+      'Marisol laughs at the toast.',
+    ]);
+  });
+
+  it('keeps the Sim picked last when an earlier list answers late', async () => {
+    backend.heldSim = MARISOL.id;
+    await pick('Marisol Vega');
+    await pick('Julio Brewer');
+    await act(() => {
+      backend.release?.();
+    });
+    await settle();
+
+    expect(shown()).toEqual(['Marisol and Julio argue about rent.', 'Julio naps on the sofa.']);
+  });
+
+  it('closes the editor when another Sim is picked', async () => {
+    await click(listRows()[0]);
+    expect(button('Save')).toBeDefined();
+
+    await pick('Julio Brewer');
+    expect(button('Save')).toBeUndefined();
+  });
+
+  it('keeps the pick through a reload, and drops it for a save without that Sim', async () => {
+    await pick('Marisol Vega');
+    await push('onDatabaseLoaded');
+    expect(shown()).toHaveLength(2);
+
+    backend.ctx?.participantRepository.deleteParticipant({ id: MARISOL.id });
+    await push('onDatabaseLoaded');
+    expect((picker().props.value as { name: string }).name).toBe('Everyone');
+    expect(shown()).toHaveLength(3);
+  });
+
+  it('offers a Sim who shows up while the page is open', async () => {
+    backend.ctx?.participantRepository.getParticipants([{ id: '14', fullName: 'Bea Lund' }]);
+    await push('onSimsChanged');
+
+    expect((picker().props.options as { name: string }[]).map((sim) => sim.name)).toContain('Bea Lund');
+  });
+});
+
+describe('toSimOptions', () => {
+  it('leaves out Sims without a name', async () => {
+    const { toSimOptions } = await import('renderer/components/SimPicker');
+
+    expect(toSimOptions([{ id: '1' }, { id: '2', name: ' ' }, { id: '3', name: 'Bea Lund' }])).toEqual([
+      { id: '3', name: 'Bea Lund' },
+    ]);
   });
 });
 

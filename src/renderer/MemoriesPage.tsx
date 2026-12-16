@@ -11,6 +11,7 @@ import EditNoteIcon from '@mui/icons-material/EditNote';
 import AppCard from './AppCard';
 import { EmptyState } from './components/EmptyState';
 import { MemoryEditInput } from './components/MemoryEditInput';
+import { SimOption, SimPicker, toSimOptions } from './components/SimPicker';
 import { rendererTiers } from './tiers/merge';
 import { useDebugMode } from './providers/DebugModeProvider';
 import { useWebsocket } from './providers/WebsocketProvider';
@@ -75,6 +76,12 @@ export function memoryForEditing(listed: MemoryEntity, stored: MemoryEntity): Me
 export default function MemoriesPage() {
   const textareaRef = useRef<HTMLDivElement>(null);
   const [memories, setMemories] = useState<MemoryEntity[]>([]);
+  const [sims, setSims] = useState<SimOption[]>([]);
+  // Null is everyone. The ref is for the listeners, which outlive a pick
+  const [selectedSim, setSelectedSim] = useState<SimOption | null>(null);
+  const selectedSimRef = useRef<SimOption | null>(null);
+  // Counts list loads, so an answer for an earlier pick is dropped
+  const listRequestRef = useRef(0);
   const [memoriesFocused, setMemoriesFocused] = useState(false);
   const memoriesFocusedRef = useRef(memoriesFocused);
   useEffect(() => {
@@ -113,15 +120,86 @@ export default function MemoriesPage() {
     });
   }, []);
 
+  const getMemories = useCallback(() => {
+    const sim = selectedSimRef.current;
+    listRequestRef.current += 1;
+    const request = listRequestRef.current;
+    client.memories
+      .getMemories(sim?.id)
+      .then((memoriesResponse) => {
+        if (!Array.isArray(memoriesResponse)) {
+          throw new Error('The memories were not returned');
+        }
+        if (request === listRequestRef.current) {
+          setMemories(memoriesResponse);
+        }
+        return memoriesResponse;
+      })
+      .catch((error: unknown) => {
+        log.error('Error loading memories', error);
+        // Never another Sim's memories under this one's name
+        if (sim && request === listRequestRef.current) {
+          setMemories([]);
+          showMessage(`Could not load the memories of ${sim.name}.`, 'error');
+        }
+      });
+  }, [showMessage]);
+
+  const selectSim = useCallback(
+    (sim: SimOption | null) => {
+      selectedSimRef.current = sim;
+      setSelectedSim(sim);
+      getMemories();
+    },
+    [getMemories],
+  );
+
+  const getSims = useCallback(() => {
+    client.participant
+      .getParticipants()
+      .then((participants) => {
+        if (!Array.isArray(participants)) {
+          // No save is loaded yet
+          return undefined;
+        }
+        const options = toSimOptions(participants);
+        setSims(options);
+        // Another save may not have the picked Sim
+        const picked = selectedSimRef.current;
+        if (picked && !options.some((sim) => sim.id === picked.id)) {
+          selectSim(null);
+        }
+        return options;
+      })
+      .catch((error: unknown) => {
+        log.error('Error loading the Sims to pick from', error);
+      });
+  }, [selectSim]);
+
   useEffect(() => {
     const removeListener = window.electron.onNewMemoryAdded((_event: any, memory: MemoryEntity) => {
-      addMemory(memory);
+      if (selectedSimRef.current) {
+        // The pushed memory does not say who is in it: ask for the Sim's list again
+        getMemories();
+      } else {
+        addMemory(memory);
+      }
     });
 
     return () => {
       removeListener();
     };
-  }, [addMemory]);
+  }, [addMemory, getMemories]);
+
+  useEffect(() => {
+    const removeListener = window.electron.onSimsChanged(() => {
+      getSims();
+    });
+
+    return () => {
+      removeListener();
+    };
+  }, [getSims]);
 
   useEffect(() => {
     // Scroll new memories into view, but only if the user isn't actively interacting with the list.
@@ -131,32 +209,22 @@ export default function MemoriesPage() {
     }
   }, [memories]);
 
-  function getMemories() {
-    client.memories
-      .getMemories()
-      .then((memoriesResponse) => {
-        setMemories(memoriesResponse);
-        return memoriesResponse;
-      })
-      .catch(() => {
-        // ignore
-      });
-  }
-
   // Try to load memories once
   useEffect(() => {
     getMemories();
-  }, []);
+    getSims();
+  }, [getMemories, getSims]);
 
   useEffect(() => {
     const removeListener = window.electron.onDatabaseLoaded(() => {
       getMemories();
+      getSims();
     });
 
     return () => {
       removeListener();
     };
-  }, []);
+  }, [getMemories, getSims]);
 
   useEffect(() => {
     const removeListener = window.electron.onDatabaseUnloaded(() => {
@@ -312,6 +380,18 @@ export default function MemoriesPage() {
     );
   }
 
+  const simPicker =
+    sims.length > 0 ? (
+      <SimPicker
+        sims={sims}
+        selected={selectedSim}
+        onSelect={(sim) => {
+          handleSetSelectedMemory(-1);
+          selectSim(sim);
+        }}
+      />
+    ) : null;
+
   if (memories.length > 0) {
     const renderText: any[] = [];
 
@@ -456,6 +536,7 @@ export default function MemoriesPage() {
 
     return (
       <div>
+        {simPicker}
         <Card
           onMouseEnter={() => {
             setMemoriesFocused(true);
@@ -499,9 +580,10 @@ export default function MemoriesPage() {
 
   return (
     <>
+      {simPicker}
       <EmptyState
         icon={<AutoStoriesOutlinedIcon />}
-        title="No memories yet"
+        title={selectedSim ? `No memories of ${selectedSim.name} yet` : 'No memories yet'}
         description="Interactions between Sims in game will appear here."
       />
       <Snackbar

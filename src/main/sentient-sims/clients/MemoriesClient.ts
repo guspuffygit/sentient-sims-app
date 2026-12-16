@@ -6,10 +6,11 @@ import { axiosClient } from './AxiosClient';
 export class MemoriesClient extends ApiClient {
   /**
    * GET /memories
-   * Retrieves all memories.
+   * Retrieves the newest memories, of one Sim when a participant id is given.
    */
-  async getMemories(): Promise<MemoryEntity[]> {
-    const response = await axiosClient.get<MemoryEntity[]>(`${this.apiUrl}/memories`);
+  async getMemories(participantId?: string): Promise<MemoryEntity[]> {
+    const params = participantId ? { participant_id: participantId } : {};
+    const response = await axiosClient.get<MemoryEntity[]>(`${this.apiUrl}/memories`, { params });
     return response.data;
   }
 

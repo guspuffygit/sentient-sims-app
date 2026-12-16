@@ -91,9 +91,20 @@ export class MemoryRepository extends Repository {
   // This list feeds the in-game memories window, which can't render a null content
   // (see withDisplayContent) — every row it hands out gets a string content.
   // excludeEventTypes is applied before the cap, so hidden rows never crowd out shown ones.
-  getMemories(excludeEventTypes: string[] = []): MemoryEntity[] {
+  // With a participantId, only the memories that Sim is part of.
+  getMemories(excludeEventTypes: string[] = [], participantId?: string): MemoryEntity[] {
     const exclude = excludeEventTypes.filter((eventType) => eventType.length > 0);
-    const where = exclude.length > 0 ? `WHERE event_type NOT IN (${exclude.map(() => '?').join(', ')})` : '';
+    const conditions: string[] = [];
+    const values: (string | bigint)[] = [];
+    if (exclude.length > 0) {
+      conditions.push(`(event_type NOT IN (${exclude.map(() => '?').join(', ')}))`);
+      values.push(...exclude);
+    }
+    if (participantId !== undefined) {
+      conditions.push('id IN (SELECT memory_id FROM memory_participants WHERE participant_id = ?)');
+      values.push(BigInt(participantId));
+    }
+    const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
     const memories = this.dbService
       .getDb()
       .prepare(
@@ -108,7 +119,7 @@ export class MemoryRepository extends Repository {
         `,
       )
       .safeIntegers()
-      .all(...exclude) as MemoryRow[];
+      .all(...values) as MemoryRow[];
 
     return this.withNameTags(memories.map(toMemoryEntity)).map((memory) => withDisplayContent(memory));
   }
