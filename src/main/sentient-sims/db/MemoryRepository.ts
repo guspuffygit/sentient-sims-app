@@ -11,6 +11,7 @@ import { MemoryEntity, MemoryRow, toMemoryEntity, withDisplayContent } from './e
 import { MemoryParticipantEntity } from './entities/MemoryParticipantEntity';
 import { notifyMemoryDeleted, notifyMemoryEdited, notifyNewMemoryAdded } from '../util/notifyRenderer';
 import { MemoryParticipantDTO } from './dto/MemoryParticipantDTO';
+import { MEMORY_LIST_LIMIT, MemoryKind, MemoryListQuery } from '../models/MemoryListQuery';
 import {
   stripArtifacts,
   validateMemoryContent,
@@ -36,6 +37,43 @@ const notAnotherSimsInnerRowSql = `
       )
     )
   )`;
+
+const memoryKindSql: Record<MemoryKind, string> = {
+  conversation:
+    "(event_type IS NULL OR event_type NOT IN ('thought', 'monologue', 'reflection', 'wickedwhims', 'outcome'))",
+  thought: "event_type IN ('thought', 'monologue')",
+  diary: "event_type = 'reflection'",
+  woohoo: "event_type = 'wickedwhims'",
+  result: "event_type = 'outcome'",
+};
+
+// The text a listed memory shows (the pre_action stands in for a row with nothing else, see
+// withDisplayContent), with curly apostrophes as typed ones
+const shownTextSql = `replace(
+  COALESCE(observation, '') || ' ' || COALESCE(action, '') || ' ' || COALESCE(content, '') || ' ' ||
+  CASE WHEN TRIM(COALESCE(content, '')) = '' AND TRIM(COALESCE(observation, '')) = ''
+    THEN COALESCE(pre_action, '') ELSE '' END,
+  '’', '''')`;
+
+// One searched word: anywhere in the text, or a whole first or last name of a Sim who was there.
+// Takes the word as two LIKE patterns.
+const searchedWordSql = `(
+  ${shownTextSql} LIKE ? ESCAPE '\\'
+  OR id IN (
+    SELECT memory_id FROM memory_participants
+    JOIN participant ON participant.id = participant_id
+    WHERE ' ' || name || ' ' LIKE ? ESCAPE '\\'
+  )
+)`;
+
+// The words of a search with LIKE's own wildcards taken literally
+function searchedWords(search: string): string[] {
+  return search
+    .replace(/’/g, "'")
+    .split(/\s+/)
+    .filter((word) => word.length > 0)
+    .map((word) => word.replace(/[\\%_]/g, '\\$&'));
+}
 
 export class MemoryRepository extends Repository {
   // The db layer can't depend on services, so annotation (importance/embedding into
@@ -109,8 +147,8 @@ export class MemoryRepository extends Repository {
   // This list feeds the in-game memories window, which can't render a null content
   // (see withDisplayContent) — every row it hands out gets a string content.
   // excludeEventTypes is applied before the cap, so hidden rows never crowd out shown ones.
-  // With a participantId, only the memories that Sim is part of.
-  getMemories(excludeEventTypes: string[] = [], participantId?: string): MemoryEntity[] {
+  // The newest MEMORY_LIST_LIMIT that fit the query, oldest first.
+  getMemories(excludeEventTypes: string[] = [], query: MemoryListQuery = {}): MemoryEntity[] {
     const exclude = excludeEventTypes.filter((eventType) => eventType.length > 0);
     const conditions: string[] = [];
     const values: (string | bigint)[] = [];
@@ -118,11 +156,22 @@ export class MemoryRepository extends Repository {
       conditions.push(`(event_type NOT IN (${exclude.map(() => '?').join(', ')}))`);
       values.push(...exclude);
     }
-    if (participantId !== undefined) {
-      const sim = BigInt(participantId);
+    if (query.participantId !== undefined) {
+      const sim = BigInt(query.participantId);
       conditions.push('id IN (SELECT memory_id FROM memory_participants WHERE participant_id = ?)');
       conditions.push(`(${notAnotherSimsInnerRowSql})`);
       values.push(sim, sim, sim, sim);
+    }
+    if (query.kinds && query.kinds.length > 0) {
+      conditions.push(`(${query.kinds.map((kind) => `(${memoryKindSql[kind]})`).join(' OR ')})`);
+    }
+    searchedWords(query.search ?? '').forEach((word) => {
+      conditions.push(searchedWordSql);
+      values.push(`%${word}%`, `% ${word} %`);
+    });
+    if (query.beforeId !== undefined) {
+      conditions.push('(timestamp, id) < (SELECT oldest.timestamp, oldest.id FROM memory oldest WHERE oldest.id = ?)');
+      values.push(BigInt(query.beforeId));
     }
     const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
     const memories = this.dbService
@@ -133,7 +182,7 @@ export class MemoryRepository extends Repository {
             SELECT * FROM memory
             ${where}
             ORDER BY timestamp DESC, id DESC
-            LIMIT 100
+            LIMIT ${MEMORY_LIST_LIMIT}
           ) AS subquery
           ORDER BY subquery.timestamp ASC, subquery.id ASC;
         `,

@@ -1,15 +1,21 @@
 import { MemoryEntity } from '../db/entities/MemoryEntity';
 import { CreateMemoryRequest } from '../models/GetMemoryRequest';
+import { MemoryListQuery } from '../models/MemoryListQuery';
 import { ApiClient } from './ApiClient';
 import { axiosClient } from './AxiosClient';
 
 export class MemoriesClient extends ApiClient {
   /**
    * GET /memories
-   * Retrieves the newest memories, of one Sim when a participant id is given.
+   * Retrieves the newest memories that fit the query, oldest first.
    */
-  async getMemories(participantId?: string): Promise<MemoryEntity[]> {
-    const params = participantId ? { participant_id: participantId } : {};
+  async getMemories(query: MemoryListQuery = {}): Promise<MemoryEntity[]> {
+    const params = {
+      participant_id: query.participantId,
+      search: query.search?.trim() || undefined,
+      kinds: query.kinds?.length ? query.kinds.join(',') : undefined,
+      before: query.beforeId,
+    };
     const response = await axiosClient.get<MemoryEntity[]>(`${this.apiUrl}/memories`, { params });
     return response.data;
   }

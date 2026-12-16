@@ -5,6 +5,7 @@ import { createElement } from 'react';
 import { act, create, ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 import type { ApiContext } from 'main/sentient-sims/services/ApiContext';
 import type { MemoryEntity } from 'main/sentient-sims/db/entities/MemoryEntity';
+import type { MemoryListQuery } from 'main/sentient-sims/models/MemoryListQuery';
 import { mockApiContext, randomString } from './util';
 
 const backend = vi.hoisted(() => ({
@@ -15,6 +16,8 @@ const backend = vi.hoisted(() => ({
   release: undefined as (() => void) | undefined,
   // A participant id whose list is held back the same way
   heldSim: undefined as string | undefined,
+  // The search text of every list the page asked for
+  searches: [] as string[],
   // The app's pushes to the page, by the name the page listens under
   push: new Map<string, (event: unknown, payload?: unknown) => void>(),
 }));
@@ -38,8 +41,10 @@ function overTheWire<T>(value: T): T {
 vi.mock('main/sentient-sims/clients/SentientSimsAppClient', () => ({
   SentientSimsAppClient: class {
     memories = {
-      getMemories: async (participantId?: string) => {
-        const rows = overTheWire(repository().getMemories([], participantId));
+      getMemories: async (query: MemoryListQuery = {}) => {
+        const { participantId, search } = query;
+        backend.searches.push(search ?? '');
+        const rows = overTheWire(repository().getMemories([], query));
         if (participantId !== undefined && participantId === backend.heldSim) {
           await new Promise<void>((resolve) => {
             backend.release = resolve;
@@ -109,7 +114,12 @@ vi.mock('renderer/AppCard', async () => {
       h(Fragment, null, children as never, cardActions as never),
   };
 });
-vi.mock('renderer/components/EmptyState', () => ({ EmptyState: ({ title }: { title: string }) => title }));
+vi.mock('renderer/components/EmptyState', async () => {
+  const { createElement: h, Fragment } = await import('react');
+  return {
+    EmptyState: ({ title, action }: { title: string; action?: unknown }) => h(Fragment, null, title, action as never),
+  };
+});
 vi.mock('@mui/icons-material/ContentCopy', () => ({ default: () => null }));
 vi.mock('@mui/icons-material/Visibility', () => ({ default: () => null }));
 vi.mock('@mui/icons-material/SportsEsportsOutlined', () => ({ default: () => null }));
@@ -451,6 +461,166 @@ describe('Memories page Sim picker', () => {
     await push('onDatabaseLoaded');
     expect((picker().props.value as { name: string }).name).toBe(EVERYONE);
     expect(shown()).toHaveLength(3);
+  });
+
+  describe('search and filters', () => {
+    const PAGE = 100;
+
+    function searchBox(): ReactTestInstance {
+      const box = page()
+        .findAll((node) => node.props.label === 'Search memories')
+        .at(0);
+      if (!box) {
+        throw new Error('no search box');
+      }
+      return box;
+    }
+
+    async function search(text: string) {
+      await type(searchBox(), text);
+      await act(async () => {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 300);
+        });
+      });
+    }
+
+    function kind(label: string): ReactTestInstance {
+      return page().findAll((node) => node.props.label === label && typeof node.props.onClick === 'function')[0];
+    }
+
+    function pressed(): string[] {
+      return page()
+        .findAll((node) => node.props['aria-pressed'] === true && typeof node.type !== 'string')
+        .map((node) => node.props.label as string);
+    }
+
+    function write(event_type: string, content: string, ...sims: { id: string; fullName: string }[]) {
+      return repository().createMemory({
+        memory: { location_id: 7, content, event_type },
+        participants: backend.ctx?.participantRepository.getParticipants(sims) ?? [],
+      });
+    }
+
+    it('shows only what matches, once the typing pauses', async () => {
+      backend.searches = [];
+      await type(searchBox(), 'r');
+      await type(searchBox(), 're');
+      await search('rent');
+
+      expect(shown()).toEqual(['Marisol and Julio argue about rent.']);
+      expect(backend.searches).toEqual(['rent']);
+
+      await search('');
+      expect(shown()).toHaveLength(3);
+    });
+
+    it('searches within the picked Sim, and keeps the search for the next one', async () => {
+      await pick('Marisol Vega');
+      await search('the');
+      expect(shown()).toEqual(['Marisol waters the garden.']);
+
+      await pick('Julio Brewer');
+      expect(shown()).toEqual(['Julio naps on the sofa.']);
+      expect(searchBox().props.value).toBe('the');
+    });
+
+    it('shows the kinds that are on, and everything when none is', async () => {
+      write('reflection', 'A slow day in the garden.', MARISOL);
+      write('outcome', 'Julio could not pay the bills.', JULIO);
+      await push('onDatabaseLoaded');
+      expect(pressed()).toEqual(['All']);
+
+      await click(kind('Diary'));
+      expect(shown()).toEqual(['A slow day in the garden.']);
+      expect(pressed()).toEqual(['Diary']);
+
+      await click(kind('Action results'));
+      expect(shown()).toEqual(['A slow day in the garden.', 'Julio could not pay the bills.']);
+
+      await click(kind('Diary'));
+      expect(shown()).toEqual(['Julio could not pay the bills.']);
+
+      await click(kind('Action results'));
+      expect(shown()).toHaveLength(5);
+      expect(pressed()).toEqual(['All']);
+
+      await click(kind('Diary'));
+      await click(kind('All'));
+      expect(shown()).toHaveLength(5);
+    });
+
+    it('keeps the search box when nothing matches, and clears from there', async () => {
+      await search('rent');
+      await click(kind('Diary'));
+
+      expect(shown()).toEqual([]);
+      expect(JSON.stringify(renderer?.toJSON())).toContain('No memories match');
+      expect(searchBox().props.value).toBe('rent');
+
+      await click(button('Clear search and filters'));
+      expect(searchBox().props.value).toBe('');
+      expect(pressed()).toEqual(['All']);
+      expect(shown()).toHaveLength(3);
+    });
+
+    it('adds a new memory to a searched list only when it matches', async () => {
+      await search('rent');
+
+      await push('onNewMemoryAdded', remember('Alma feeds the cat.', ALMA));
+      expect(shown()).toHaveLength(1);
+
+      await push('onNewMemoryAdded', remember('Alma pays the rent.', ALMA));
+      expect(shown()).toEqual(['Marisol and Julio argue about rent.', 'Alma pays the rent.']);
+    });
+
+    it('keeps an open memory and what was typed in it through a search', async () => {
+      await click(listRows()[0]);
+      await type(editorField('Content'), 'Marisol waters the roses.');
+      await search('nothing like this');
+
+      expect(editorField('Content')?.props.value).toBe('Marisol waters the roses.');
+    });
+
+    it('closes an open memory when its save closes', async () => {
+      await click(listRows()[0]);
+      await push('onDatabaseUnloaded');
+
+      expect(button('Save')).toBeUndefined();
+    });
+
+    it('loads older memories above the ones shown until there are no more', async () => {
+      expect(button('Load older memories')).toBeUndefined();
+      for (let i = 0; i < PAGE * 2; i += 1) {
+        remember(`Alma counts sheep number ${i}.`, ALMA);
+      }
+      await push('onDatabaseLoaded');
+      expect(shown()).toHaveLength(PAGE);
+
+      await click(button('Load older memories'));
+      expect(shown()).toHaveLength(PAGE * 2);
+      expect(shown()[0]).toBe('Alma counts sheep number 0.');
+      expect(shown().at(-1)).toBe(`Alma counts sheep number ${PAGE * 2 - 1}.`);
+
+      await click(button('Load older memories'));
+      expect(shown()).toHaveLength(PAGE * 2 + 3);
+      expect(shown()[0]).toBe('Marisol waters the garden.');
+      expect(button('Load older memories')).toBeUndefined();
+    });
+
+    it('keeps the older memories when a new one arrives', async () => {
+      for (let i = 0; i < PAGE + 5; i += 1) {
+        remember(`Alma counts sheep number ${i}.`, ALMA);
+      }
+      await pick('Alma Ortiz');
+      await click(button('Load older memories'));
+      expect(shown()).toHaveLength(PAGE + 5);
+
+      await push('onNewMemoryAdded', remember('Alma falls asleep.', ALMA));
+      expect(shown()).toHaveLength(PAGE + 6);
+      expect(shown()[0]).toBe('Alma counts sheep number 0.');
+      expect(shown().at(-1)).toBe('Alma falls asleep.');
+    });
   });
 
   it('offers a Sim who shows up while the page is open', async () => {

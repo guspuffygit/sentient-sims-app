@@ -1,17 +1,19 @@
 import { Box, Button, Card, CardActions, CardContent, Chip, Snackbar, Typography } from '@mui/material';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import VisibilityIcon from '@mui/icons-material/Visibility';
-import { ChangeEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { ChangeEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { MemoryEntity } from 'main/sentient-sims/db/entities/MemoryEntity';
 import log from 'electron-log';
 import { DeleteMemoryRequest } from 'main/sentient-sims/models/GetMemoryRequest';
+import { MEMORY_LIST_LIMIT, MemoryKind, MemoryListQuery } from 'main/sentient-sims/models/MemoryListQuery';
 import SportsEsportsOutlinedIcon from '@mui/icons-material/SportsEsportsOutlined';
 import AutoStoriesOutlinedIcon from '@mui/icons-material/AutoStoriesOutlined';
 import EditNoteIcon from '@mui/icons-material/EditNote';
 import AppCard from './AppCard';
 import { EmptyState } from './components/EmptyState';
 import { MemoryEditInput } from './components/MemoryEditInput';
-import { SimOption, SimPicker, toSimOptions } from './components/SimPicker';
+import { MemoryFilterBar } from './components/MemoryFilterBar';
+import { SimOption, toSimOptions } from './components/SimPicker';
 import { rendererTiers } from './tiers/merge';
 import { useDebugMode } from './providers/DebugModeProvider';
 import { useWebsocket } from './providers/WebsocketProvider';
@@ -27,6 +29,20 @@ type SelectedMemory = {
 };
 
 const client = new SentientSimsAppClient();
+
+const SEARCH_DELAY_MS = 250;
+
+type MemoryFilter = {
+  search: string;
+  // Empty is every kind
+  kinds: MemoryKind[];
+};
+
+const NO_FILTER: MemoryFilter = { search: '', kinds: [] };
+
+function isFiltered({ search, kinds }: MemoryFilter): boolean {
+  return search.trim().length > 0 || kinds.length > 0;
+}
 
 // V-4: "Milo (thought):" style tag from the row's owner + event_type. Skipped when the
 // content already leads with the name (older rows carry "Name (thinking):", "Name (diary):",
@@ -73,15 +89,42 @@ export function memoryForEditing(listed: MemoryEntity, stored: MemoryEntity): Me
   };
 }
 
+// A fresh newest page put under the older memories already on the page. The same list comes
+// back when nothing is new, so the page stays where the reader is.
+export function withNewestPage(shown: MemoryEntity[], newest: MemoryEntity[]): MemoryEntity[] {
+  const overlap = shown.findIndex((memory) => memory.id === newest[0]?.id);
+  if (overlap < 0) {
+    return newest;
+  }
+  const merged = [...shown.slice(0, overlap), ...newest];
+  const unchanged = merged.length === shown.length && merged.every((memory, i) => memory.id === shown[i].id);
+  return unchanged ? shown : merged;
+}
+
+function emptyTitle(sim: SimOption | null, filtered: boolean): string {
+  const whose = sim ? ` of ${sim.name}` : '';
+  return filtered ? `No memories${whose} match` : `No memories${whose} yet`;
+}
+
 export default function MemoriesPage() {
   const textareaRef = useRef<HTMLDivElement>(null);
   const [memories, setMemories] = useState<MemoryEntity[]>([]);
   const [sims, setSims] = useState<SimOption[]>([]);
-  // Null is everyone. The ref is for the listeners, which outlive a pick
+  // Null is everyone. The refs are for the listeners, which outlive a pick
   const [selectedSim, setSelectedSim] = useState<SimOption | null>(null);
   const selectedSimRef = useRef<SimOption | null>(null);
+  const [search, setSearch] = useState('');
+  const [kinds, setKinds] = useState<MemoryKind[]>([]);
+  const filterRef = useRef<MemoryFilter>(NO_FILTER);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [hasOlder, setHasOlder] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const cardRef = useRef<HTMLDivElement>(null);
+  // The list's height before older memories went in above the ones being read
+  const heightBeforeOlderRef = useRef<number | undefined>(undefined);
   // Counts list loads, so an answer for an earlier pick is dropped
   const listRequestRef = useRef(0);
+  const refreshRequestRef = useRef(0);
   const [memoriesFocused, setMemoriesFocused] = useState(false);
   const memoriesFocusedRef = useRef(memoriesFocused);
   useEffect(() => {
@@ -120,30 +163,119 @@ export default function MemoriesPage() {
     });
   }, []);
 
+  const listQuery = useCallback(
+    (): MemoryListQuery => ({ participantId: selectedSimRef.current?.id, ...filterRef.current }),
+    [],
+  );
+
   const getMemories = useCallback(() => {
     const sim = selectedSimRef.current;
+    const filtered = isFiltered(filterRef.current);
     listRequestRef.current += 1;
     const request = listRequestRef.current;
     client.memories
-      .getMemories(sim?.id)
+      .getMemories(listQuery())
       .then((memoriesResponse) => {
         if (!Array.isArray(memoriesResponse)) {
           throw new Error('The memories were not returned');
         }
         if (request === listRequestRef.current) {
           setMemories(memoriesResponse);
+          setHasOlder(memoriesResponse.length >= MEMORY_LIST_LIMIT);
         }
         return memoriesResponse;
       })
       .catch((error: unknown) => {
         log.error('Error loading memories', error);
-        // Never another Sim's memories under this one's name
-        if (sim && request === listRequestRef.current) {
+        // Never another list under this Sim's name or these filters
+        if ((sim || filtered) && request === listRequestRef.current) {
           setMemories([]);
-          showMessage(`Could not load the memories of ${sim.name}.`, 'error');
+          setHasOlder(false);
+          showMessage(sim ? `Could not load the memories of ${sim.name}.` : 'Could not load the memories.', 'error');
         }
       });
-  }, [showMessage]);
+  }, [listQuery, showMessage]);
+
+  // The same list again, for what is new in it
+  const refreshMemories = useCallback(() => {
+    const request = listRequestRef.current;
+    refreshRequestRef.current += 1;
+    const refresh = refreshRequestRef.current;
+    client.memories
+      .getMemories(listQuery())
+      .then((newest) => {
+        if (Array.isArray(newest) && request === listRequestRef.current && refresh === refreshRequestRef.current) {
+          setMemories((shown) => withNewestPage(shown, newest));
+        }
+        return newest;
+      })
+      .catch((error: unknown) => {
+        log.error('Error refreshing memories', error);
+      });
+  }, [listQuery]);
+
+  const getOlderMemories = useCallback(
+    (beforeId: string) => {
+      const request = listRequestRef.current;
+      setLoadingOlder(true);
+      client.memories
+        .getMemories({ ...listQuery(), beforeId })
+        .then((older) => {
+          if (!Array.isArray(older)) {
+            throw new Error('The older memories were not returned');
+          }
+          setLoadingOlder(false);
+          if (request === listRequestRef.current) {
+            heightBeforeOlderRef.current = cardRef.current?.scrollHeight;
+            setMemories((shown) => [...older, ...shown]);
+            setHasOlder(older.length >= MEMORY_LIST_LIMIT);
+          }
+          return older;
+        })
+        .catch((error: unknown) => {
+          log.error('Error loading older memories', error);
+          setLoadingOlder(false);
+          showMessage('Could not load older memories.', 'error');
+        });
+    },
+    [listQuery, showMessage],
+  );
+
+  const changeSearch = useCallback(
+    (text: string) => {
+      setSearch(text);
+      clearTimeout(searchTimerRef.current);
+      searchTimerRef.current = setTimeout(() => {
+        filterRef.current = { ...filterRef.current, search: text };
+        getMemories();
+      }, SEARCH_DELAY_MS);
+    },
+    [getMemories],
+  );
+
+  const changeKinds = useCallback(
+    (picked: MemoryKind[]) => {
+      setKinds(picked);
+      filterRef.current = { ...filterRef.current, kinds: picked };
+      getMemories();
+    },
+    [getMemories],
+  );
+
+  const clearFilters = useCallback(() => {
+    clearTimeout(searchTimerRef.current);
+    setSearch('');
+    setKinds([]);
+    filterRef.current = NO_FILTER;
+    getMemories();
+  }, [getMemories]);
+
+  useEffect(
+    () => () => {
+      clearTimeout(searchTimerRef.current);
+    },
+    [],
+  );
 
   const selectSim = useCallback(
     (sim: SimOption | null) => {
@@ -178,9 +310,9 @@ export default function MemoriesPage() {
 
   useEffect(() => {
     const removeListener = window.electron.onNewMemoryAdded((_event: any, memory: MemoryEntity) => {
-      if (selectedSimRef.current) {
-        // The pushed memory does not say who is in it: ask for the Sim's list again
-        getMemories();
+      if (selectedSimRef.current || isFiltered(filterRef.current)) {
+        // Only the database knows whether the pushed memory fits: ask for the list again
+        refreshMemories();
       } else {
         addMemory(memory);
       }
@@ -189,7 +321,7 @@ export default function MemoriesPage() {
     return () => {
       removeListener();
     };
-  }, [addMemory, getMemories]);
+  }, [addMemory, refreshMemories]);
 
   useEffect(() => {
     const removeListener = window.electron.onSimsChanged(() => {
@@ -201,7 +333,19 @@ export default function MemoriesPage() {
     };
   }, [getSims]);
 
+  // Older memories go in above: keep the one being read where it is
+  useLayoutEffect(() => {
+    const before = heightBeforeOlderRef.current;
+    if (before !== undefined && cardRef.current) {
+      cardRef.current.scrollTop += cardRef.current.scrollHeight - before;
+    }
+  }, [memories]);
+
   useEffect(() => {
+    if (heightBeforeOlderRef.current !== undefined) {
+      heightBeforeOlderRef.current = undefined;
+      return;
+    }
     // Scroll new memories into view, but only if the user isn't actively interacting with the list.
     // Read latest focus state via ref so this effect only re-runs when `memories` change.
     if (textareaRef.current && !memoriesFocusedRef.current) {
@@ -229,6 +373,10 @@ export default function MemoriesPage() {
   useEffect(() => {
     const removeListener = window.electron.onDatabaseUnloaded(() => {
       setMemories([]);
+      setHasOlder(false);
+      // The open memory belongs to the save that closed
+      editorRequestRef.current += 1;
+      setEditedMemory(null);
     });
 
     return () => {
@@ -380,164 +528,164 @@ export default function MemoriesPage() {
     );
   }
 
-  const simPicker =
-    sims.length > 0 ? (
-      <SimPicker
-        sims={sims}
-        selected={selectedSim}
-        onSelect={(sim) => {
-          handleSetSelectedMemory(-1);
-          selectSim(sim);
+  const renderText: any[] = [];
+
+  memories.forEach((memory, index) => {
+    // A content-less memory is served with its observation/pre_action as content so the
+    // in-game window can render it, so drop the repeat instead of printing it twice
+    const body = [memory.observation, memory.action, memory.content]
+      .filter((m, i, all) => m && all.indexOf(m) === i)
+      .join('\n');
+    const tag = memoryNameTag(memory, body);
+    renderText.push(
+      <Typography
+        variant="body2"
+        onClick={() => {
+          handleSetSelectedMemory(index);
         }}
-      />
-    ) : null;
+        className="hoverHighlightTypography"
+      >
+        {tag ? (
+          <Typography component="span" variant="body2" sx={{ color: 'text.secondary', marginRight: 0.5 }}>
+            {tag}
+          </Typography>
+        ) : null}
+        {body}
+      </Typography>,
+    );
+    renderText.push(<Typography> </Typography>);
+  });
 
-  if (memories.length > 0) {
-    const renderText: any[] = [];
+  let editMemoryBox;
 
-    memories.forEach((memory, index) => {
-      // A content-less memory is served with its observation/pre_action as content so the
-      // in-game window can render it, so drop the repeat instead of printing it twice
-      const body = [memory.observation, memory.action, memory.content]
-        .filter((m, i, all) => m && all.indexOf(m) === i)
-        .join('\n');
-      const tag = memoryNameTag(memory, body);
-      renderText.push(
-        <Typography
-          variant="body2"
-          onClick={() => {
-            handleSetSelectedMemory(index);
-          }}
-          className="hoverHighlightTypography"
-        >
-          {tag ? (
-            <Typography component="span" variant="body2" sx={{ color: 'text.secondary', marginRight: 0.5 }}>
-              {tag}
-            </Typography>
-          ) : null}
-          {body}
-        </Typography>,
-      );
-      renderText.push(<Typography> </Typography>);
-    });
-
-    let editMemoryBox;
-
-    if (editedMemory) {
-      editMemoryBox = (
-        <AppCard
-          title="Edit Memory"
-          icon={<EditNoteIcon fontSize="small" />}
-          cardActions={
-            <CardActions
-              sx={{
-                justifyContent: 'space-between',
-                marginLeft: 1,
-                marginRight: 1,
-                marginBottom: 1,
-              }}
-            >
-              <div>
-                <Button
-                  sx={{ marginRight: 1 }}
-                  variant="contained"
-                  onClick={() => {
-                    void handleSave();
-                  }}
-                >
-                  Save
-                </Button>
-                <Button
-                  color="secondary"
-                  variant="outlined"
-                  onClick={() => {
-                    handleSetSelectedMemory(-1);
-                  }}
-                >
-                  Cancel
-                </Button>
-                {TraceDialog && debugMode.isEnabled && editedMemory.memory.id !== undefined && (
-                  <Button
-                    sx={{ marginLeft: 1 }}
-                    variant="outlined"
-                    startIcon={<VisibilityIcon />}
-                    onClick={() => {
-                      setTraceOpen(true);
-                    }}
-                  >
-                    View Prompt
-                  </Button>
-                )}
-              </div>
-              <div>
-                <Button
-                  color="error"
-                  variant="outlined"
-                  onClick={() => {
-                    void handleDelete();
-                  }}
-                >
-                  Delete
-                </Button>
-              </div>
-            </CardActions>
-          }
-        >
-          {editedMemory.memory.interaction_name && (
-            <Box sx={{ display: 'flex', alignItems: 'center', mb: 1 }}>
-              <Typography
-                variant="caption"
-                sx={{
-                  color: 'text.secondary',
-                  mr: 1,
+  if (editedMemory) {
+    editMemoryBox = (
+      <AppCard
+        title="Edit Memory"
+        icon={<EditNoteIcon fontSize="small" />}
+        cardActions={
+          <CardActions
+            sx={{
+              justifyContent: 'space-between',
+              marginLeft: 1,
+              marginRight: 1,
+              marginBottom: 1,
+            }}
+          >
+            <div>
+              <Button
+                sx={{ marginRight: 1 }}
+                variant="contained"
+                onClick={() => {
+                  void handleSave();
                 }}
               >
-                Interaction:
-              </Typography>
-              <Chip
-                label={editedMemory.memory.interaction_name}
-                size="small"
+                Save
+              </Button>
+              <Button
+                color="secondary"
                 variant="outlined"
                 onClick={() => {
-                  if (editedMemory.memory.interaction_name) {
-                    copyInteractionName(editedMemory.memory.interaction_name);
-                  }
+                  handleSetSelectedMemory(-1);
                 }}
-                onDelete={() => {
-                  if (editedMemory.memory.interaction_name) {
-                    copyInteractionName(editedMemory.memory.interaction_name);
-                  }
+              >
+                Cancel
+              </Button>
+              {TraceDialog && debugMode.isEnabled && editedMemory.memory.id !== undefined && (
+                <Button
+                  sx={{ marginLeft: 1 }}
+                  variant="outlined"
+                  startIcon={<VisibilityIcon />}
+                  onClick={() => {
+                    setTraceOpen(true);
+                  }}
+                >
+                  View Prompt
+                </Button>
+              )}
+            </div>
+            <div>
+              <Button
+                color="error"
+                variant="outlined"
+                onClick={() => {
+                  void handleDelete();
                 }}
-                deleteIcon={<ContentCopyIcon fontSize="small" />}
-                sx={{ fontFamily: 'monospace', fontSize: '0.75rem' }}
-              />
-            </Box>
-          )}
-          <MemoryEditInput
-            label="Observation (Shown only to the AI)"
-            handleEdit={handleObservationEdit}
-            value={editedMemory.memory.observation}
-          />
-          <MemoryEditInput
-            label="Pre Action (Shown only to the AI)"
-            handleEdit={handlePreActionEdit}
-            value={editedMemory.memory.pre_action}
-          />
-          <MemoryEditInput label="Action" handleEdit={handleActionEdit} value={editedMemory.memory.action} />
-          <MemoryEditInput
-            label="Content"
-            handleEdit={handleContentEdit}
-            rows={5}
-            value={editedMemory.memory.content}
-          />
-        </AppCard>
-      );
-    }
+              >
+                Delete
+              </Button>
+            </div>
+          </CardActions>
+        }
+      >
+        {editedMemory.memory.interaction_name && (
+          <Box sx={{ display: 'flex', alignItems: 'center', mb: 1 }}>
+            <Typography
+              variant="caption"
+              sx={{
+                color: 'text.secondary',
+                mr: 1,
+              }}
+            >
+              Interaction:
+            </Typography>
+            <Chip
+              label={editedMemory.memory.interaction_name}
+              size="small"
+              variant="outlined"
+              onClick={() => {
+                if (editedMemory.memory.interaction_name) {
+                  copyInteractionName(editedMemory.memory.interaction_name);
+                }
+              }}
+              onDelete={() => {
+                if (editedMemory.memory.interaction_name) {
+                  copyInteractionName(editedMemory.memory.interaction_name);
+                }
+              }}
+              deleteIcon={<ContentCopyIcon fontSize="small" />}
+              sx={{ fontFamily: 'monospace', fontSize: '0.75rem' }}
+            />
+          </Box>
+        )}
+        <MemoryEditInput
+          label="Observation (Shown only to the AI)"
+          handleEdit={handleObservationEdit}
+          value={editedMemory.memory.observation}
+        />
+        <MemoryEditInput
+          label="Pre Action (Shown only to the AI)"
+          handleEdit={handlePreActionEdit}
+          value={editedMemory.memory.pre_action}
+        />
+        <MemoryEditInput label="Action" handleEdit={handleActionEdit} value={editedMemory.memory.action} />
+        <MemoryEditInput label="Content" handleEdit={handleContentEdit} rows={5} value={editedMemory.memory.content} />
+      </AppCard>
+    );
+  }
 
-    return (
-      <div>
-        {simPicker}
+  const filtered = isFiltered({ search, kinds });
+  const oldestId = memories[0]?.id;
+
+  return (
+    <div>
+      {sims.length > 0 ? (
+        <MemoryFilterBar
+          sims={sims}
+          selectedSim={selectedSim}
+          onSelectSim={(sim) => {
+            handleSetSelectedMemory(-1);
+            selectSim(sim);
+          }}
+          search={search}
+          onSearch={changeSearch}
+          kinds={kinds}
+          onKinds={changeKinds}
+        />
+      ) : null}
+      {memories.length > 0 ? (
         <Card
+          ref={cardRef}
           onMouseEnter={() => {
             setMemoriesFocused(true);
           }}
@@ -549,43 +697,56 @@ export default function MemoriesPage() {
             maxHeight: editedMemory ? 400 : 700,
             marginBottom: 2,
             overflow: 'auto',
+            overflowAnchor: 'none',
           }}
         >
           <CardContent>
+            {hasOlder && oldestId ? (
+              <Box sx={{ display: 'flex', justifyContent: 'center', marginBottom: 2 }}>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  disabled={loadingOlder}
+                  onClick={() => {
+                    getOlderMemories(oldestId);
+                  }}
+                >
+                  Load older memories
+                </Button>
+              </Box>
+            ) : null}
             {renderText}
             <div ref={textareaRef} />
           </CardContent>
         </Card>
-        {editMemoryBox}
-        {TraceDialog ? (
-          <TraceDialog
-            open={traceOpen}
-            memoryId={editedMemory?.memory.id}
-            onClose={() => {
-              setTraceOpen(false);
-            }}
-          />
-        ) : null}
-        <Snackbar
-          open={copiedSnackbar}
-          autoHideDuration={1500}
-          onClose={() => {
-            setCopiedSnackbar(false);
-          }}
-          message="Copied to clipboard"
+      ) : (
+        <EmptyState
+          icon={<AutoStoriesOutlinedIcon />}
+          title={emptyTitle(selectedSim, filtered)}
+          description={
+            filtered
+              ? 'Try fewer words, or other buttons above.'
+              : 'Interactions between Sims in game will appear here.'
+          }
+          action={
+            filtered ? (
+              <Button variant="outlined" onClick={clearFilters}>
+                Clear search and filters
+              </Button>
+            ) : undefined
+          }
         />
-      </div>
-    );
-  }
-
-  return (
-    <>
-      {simPicker}
-      <EmptyState
-        icon={<AutoStoriesOutlinedIcon />}
-        title={selectedSim ? `No memories of ${selectedSim.name} yet` : 'No memories yet'}
-        description="Interactions between Sims in game will appear here."
-      />
+      )}
+      {editMemoryBox}
+      {TraceDialog ? (
+        <TraceDialog
+          open={traceOpen}
+          memoryId={editedMemory?.memory.id}
+          onClose={() => {
+            setTraceOpen(false);
+          }}
+        />
+      ) : null}
       <Snackbar
         open={copiedSnackbar}
         autoHideDuration={1500}
@@ -594,6 +755,6 @@ export default function MemoriesPage() {
         }}
         message="Copied to clipboard"
       />
-    </>
+    </div>
   );
 }

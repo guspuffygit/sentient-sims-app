@@ -23,22 +23,9 @@ type SimPickerProperties = {
   onSelect: (sim: SimOption | null) => void;
 };
 
-// Stays at the top of the page while the memories scroll under it
 export function SimPicker({ sims, selected, onSelect }: SimPickerProperties) {
   return (
-    <Box
-      sx={{
-        position: 'sticky',
-        top: 0,
-        zIndex: 2,
-        display: 'flex',
-        alignItems: 'center',
-        gap: 1.5,
-        paddingTop: 1.5,
-        paddingBottom: 1.5,
-        backgroundColor: 'background.default',
-      }}
-    >
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
       <Autocomplete
         size="small"
         disableClearable
