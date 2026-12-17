@@ -111,7 +111,6 @@ function emptyTitle(sim: SimOption | null, filtered: boolean): string {
 }
 
 export default function MemoriesPage() {
-  const textareaRef = useRef<HTMLDivElement>(null);
   const [memories, setMemories] = useState<MemoryEntity[]>([]);
   const [sims, setSims] = useState<SimOption[]>([]);
   // Null is everyone. The refs are for the listeners, which outlive a pick
@@ -392,8 +391,8 @@ export default function MemoriesPage() {
     }
     // Scroll new memories into view, but only if the user isn't actively interacting with the list.
     // Read latest focus state via ref so this effect only re-runs when `memories` change.
-    if (textareaRef.current && !memoriesFocusedRef.current) {
-      textareaRef.current.scrollIntoView();
+    if (cardRef.current && !memoriesFocusedRef.current) {
+      cardRef.current.scrollTop = cardRef.current.scrollHeight;
     }
   }, [memories]);
 
@@ -597,18 +596,24 @@ export default function MemoriesPage() {
       renderText.push(
         <Typography
           component="h3"
-          variant="subtitle2"
+          variant="subtitle1"
           sx={{
             position: 'sticky',
             top: 0,
             zIndex: 1,
-            paddingTop: 1,
-            paddingBottom: 1,
-            marginBottom: 1,
-            borderBottom: 1,
-            borderColor: 'divider',
+            // Edge to edge over the card's padding
+            marginX: -2,
+            marginBottom: 1.5,
+            paddingX: 2,
+            paddingY: 0.75,
+            fontWeight: 700,
             color: 'primary.light',
+            // The tint lies over a solid color, so the memories do not show through
             backgroundColor: 'background.paper',
+            backgroundImage: (theme) =>
+              `linear-gradient(${theme.palette.primary.main}40, ${theme.palette.primary.main}40)`,
+            borderLeft: 4,
+            borderColor: 'primary.main',
           }}
         >
           {heading}
@@ -746,7 +751,9 @@ export default function MemoriesPage() {
   const oldestId = memories[0]?.id;
 
   return (
-    <div>
+    // The list shrinks to fit the window, so the page does not scroll the day heading under the bar.
+    // With the editor below it, the page scrolls.
+    <Box sx={{ display: 'flex', flexDirection: 'column', height: editedMemory ? 'auto' : '100%' }}>
       {sims.length > 0 ? (
         <MemoryFilterBar
           sims={sims}
@@ -772,6 +779,7 @@ export default function MemoriesPage() {
           }}
           sx={{
             minWidth: 275,
+            minHeight: 240,
             maxHeight: editedMemory ? 400 : 700,
             marginBottom: 2,
             overflow: 'auto',
@@ -799,7 +807,6 @@ export default function MemoriesPage() {
               </Typography>
             ) : null}
             {renderText}
-            <div ref={textareaRef} />
           </CardContent>
         </Card>
       ) : (
@@ -838,6 +845,6 @@ export default function MemoriesPage() {
         }}
         message="Copied to clipboard"
       />
-    </div>
+    </Box>
   );
 }
