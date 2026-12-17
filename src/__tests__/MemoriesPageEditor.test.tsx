@@ -495,6 +495,10 @@ describe('Memories page Sim picker', () => {
         .map((node) => node.props.label as string);
     }
 
+    function saysThatIsAll(): boolean {
+      return JSON.stringify(renderer?.toJSON()).includes("That's all of them");
+    }
+
     function write(event_type: string, content: string, ...sims: { id: string; fullName: string }[]) {
       return repository().createMemory({
         memory: { location_id: 7, content, event_type },
@@ -587,6 +591,39 @@ describe('Memories page Sim picker', () => {
       await push('onDatabaseUnloaded');
 
       expect(button('Save')).toBeUndefined();
+    });
+
+    it('says when the whole list is on the page, with a filter on too', async () => {
+      expect(saysThatIsAll()).toBe(true);
+
+      for (let i = 0; i < PAGE; i += 1) {
+        write('outcome', `Alma counts sheep number ${i}.`, ALMA);
+      }
+      await push('onDatabaseLoaded');
+      expect(button('Load older memories')).toBeDefined();
+      expect(saysThatIsAll()).toBe(false);
+
+      // Exactly one page: there may be more until the next one comes back empty
+      await click(kind('Action results'));
+      expect(saysThatIsAll()).toBe(false);
+      await click(button('Load older memories'));
+      expect(shown()).toHaveLength(PAGE);
+      expect(saysThatIsAll()).toBe(true);
+
+      await search('number 99');
+      expect(shown()).toHaveLength(1);
+      expect(button('Load older memories')).toBeUndefined();
+      expect(saysThatIsAll()).toBe(true);
+    });
+
+    it('does not say the list is complete when nothing matches or the save is closed', async () => {
+      await search('nothing like this');
+      expect(saysThatIsAll()).toBe(false);
+
+      await search('');
+      await push('onDatabaseUnloaded');
+      await push('onNewMemoryAdded', remember('Alma feeds the cat.', ALMA));
+      expect(saysThatIsAll()).toBe(false);
     });
 
     it('loads older memories above the ones shown until there are no more', async () => {

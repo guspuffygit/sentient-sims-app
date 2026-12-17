@@ -117,7 +117,8 @@ export default function MemoriesPage() {
   const [kinds, setKinds] = useState<MemoryKind[]>([]);
   const filterRef = useRef<MemoryFilter>(NO_FILTER);
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const [hasOlder, setHasOlder] = useState(false);
+  // Undefined until a list has loaded
+  const [hasOlder, setHasOlder] = useState<boolean | undefined>();
   const [loadingOlder, setLoadingOlder] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
   // The list's height before older memories went in above the ones being read
@@ -190,7 +191,7 @@ export default function MemoriesPage() {
         // Never another list under this Sim's name or these filters
         if ((sim || filtered) && request === listRequestRef.current) {
           setMemories([]);
-          setHasOlder(false);
+          setHasOlder(undefined);
           showMessage(sim ? `Could not load the memories of ${sim.name}.` : 'Could not load the memories.', 'error');
         }
       });
@@ -373,7 +374,7 @@ export default function MemoriesPage() {
   useEffect(() => {
     const removeListener = window.electron.onDatabaseUnloaded(() => {
       setMemories([]);
-      setHasOlder(false);
+      setHasOlder(undefined);
       // The open memory belongs to the save that closed
       editorRequestRef.current += 1;
       setEditedMemory(null);
@@ -714,6 +715,11 @@ export default function MemoriesPage() {
                   Load older memories
                 </Button>
               </Box>
+            ) : null}
+            {hasOlder === false ? (
+              <Typography variant="body2" sx={{ color: 'text.secondary', textAlign: 'center', marginBottom: 2 }}>
+                That&apos;s all of them
+              </Typography>
             ) : null}
             {renderText}
             <div ref={textareaRef} />
