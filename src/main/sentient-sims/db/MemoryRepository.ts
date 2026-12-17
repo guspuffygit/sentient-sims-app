@@ -11,6 +11,7 @@ import { MemoryEntity, MemoryRow, toMemoryEntity, withDisplayContent } from './e
 import { MemoryParticipantEntity } from './entities/MemoryParticipantEntity';
 import { notifyMemoryDeleted, notifyMemoryEdited, notifyNewMemoryAdded } from '../util/notifyRenderer';
 import { MemoryParticipantDTO } from './dto/MemoryParticipantDTO';
+import { MEMORY_LIST_LIMIT, MemoryKind, MemoryListQuery } from '../models/MemoryListQuery';
 import {
   stripArtifacts,
   validateMemoryContent,
@@ -18,6 +19,71 @@ import {
   NEAR_DUP_JACCARD,
   trigramJaccard,
 } from '../util/memoryHygiene';
+
+// A diary entry or thought names everyone who was there, and belongs to one of them: its owner.
+// Without an owner it belongs to its only Sim, or to the one its text opens with
+// ("Milo Calder (thinking): ..."). Takes the Sim's id three times.
+const notAnotherSimsInnerRowSql = `
+  event_type IS NULL
+  OR event_type NOT IN ('reflection', 'thought', 'monologue')
+  OR EXISTS (SELECT 1 FROM memory_index WHERE memory_id = memory.id AND owner_participant_id = ?)
+  OR (
+    NOT EXISTS (SELECT 1 FROM memory_index WHERE memory_id = memory.id AND owner_participant_id IS NOT NULL)
+    AND (
+      memory.id NOT IN (SELECT memory_id FROM memory_participants WHERE participant_id != ?)
+      OR EXISTS (
+        SELECT 1 FROM participant
+        WHERE participant.id = ? AND substr(memory.content, 1, length(name) + 2) = name || ' ('
+      )
+    )
+  )`;
+
+const memoryKindSql: Record<MemoryKind, string> = {
+  conversation:
+    "(event_type IS NULL OR event_type NOT IN ('thought', 'monologue', 'reflection', 'wickedwhims', 'outcome'))",
+  thought: "event_type IN ('thought', 'monologue')",
+  diary: "event_type = 'reflection'",
+  woohoo: "event_type = 'wickedwhims'",
+  result: "event_type = 'outcome'",
+};
+
+// The text a listed memory shows (the pre_action stands in for a row with nothing else, see
+// withDisplayContent), with curly apostrophes as typed ones
+const shownTextSql = `replace(
+  COALESCE(observation, '') || ' ' || COALESCE(action, '') || ' ' || COALESCE(content, '') || ' ' ||
+  CASE WHEN TRIM(COALESCE(content, '')) = '' AND TRIM(COALESCE(observation, '')) = ''
+    THEN COALESCE(pre_action, '') ELSE '' END,
+  '’', '''')`;
+
+// One spelling of a searched word: anywhere in the text, or a whole first or last name of a Sim
+// who was there. Takes the word as two LIKE patterns.
+const searchedWordSql = `(
+  ${shownTextSql} LIKE ? ESCAPE '\\'
+  OR id IN (
+    SELECT memory_id FROM memory_participants
+    JOIN participant ON participant.id = participant_id
+    WHERE ' ' || name || ' ' LIKE ? ESCAPE '\\'
+  )
+)`;
+
+// LIKE ignores letter case for A to Z only, so a word with any other letter is also
+// looked for in lower case and with a capital
+function spellings(word: string): string[] {
+  if (/^[ -~]*$/.test(word)) {
+    return [word];
+  }
+  const lower = word.toLowerCase();
+  return [...new Set([word, lower, lower.charAt(0).toUpperCase() + lower.slice(1)])];
+}
+
+// The words of a search with LIKE's own wildcards taken literally, each in its spellings
+function searchedWords(search: string): string[][] {
+  return search
+    .replace(/’/g, "'")
+    .split(/\s+/)
+    .filter((word) => word.length > 0)
+    .map((word) => spellings(word.replace(/[\\%_]/g, '\\$&')));
+}
 
 export class MemoryRepository extends Repository {
   // The db layer can't depend on services, so annotation (importance/embedding into
@@ -91,9 +157,33 @@ export class MemoryRepository extends Repository {
   // This list feeds the in-game memories window, which can't render a null content
   // (see withDisplayContent) — every row it hands out gets a string content.
   // excludeEventTypes is applied before the cap, so hidden rows never crowd out shown ones.
-  getMemories(excludeEventTypes: string[] = []): MemoryEntity[] {
+  // The newest MEMORY_LIST_LIMIT that fit the query, oldest first.
+  getMemories(excludeEventTypes: string[] = [], query: MemoryListQuery = {}): MemoryEntity[] {
     const exclude = excludeEventTypes.filter((eventType) => eventType.length > 0);
-    const where = exclude.length > 0 ? `WHERE event_type NOT IN (${exclude.map(() => '?').join(', ')})` : '';
+    const conditions: string[] = [];
+    const values: (string | bigint)[] = [];
+    if (exclude.length > 0) {
+      conditions.push(`(event_type NOT IN (${exclude.map(() => '?').join(', ')}))`);
+      values.push(...exclude);
+    }
+    if (query.participantId !== undefined) {
+      const sim = BigInt(query.participantId);
+      conditions.push('id IN (SELECT memory_id FROM memory_participants WHERE participant_id = ?)');
+      conditions.push(`(${notAnotherSimsInnerRowSql})`);
+      values.push(sim, sim, sim, sim);
+    }
+    if (query.kinds && query.kinds.length > 0) {
+      conditions.push(`(${query.kinds.map((kind) => `(${memoryKindSql[kind]})`).join(' OR ')})`);
+    }
+    searchedWords(query.search ?? '').forEach((words) => {
+      conditions.push(`(${words.map(() => searchedWordSql).join(' OR ')})`);
+      values.push(...words.flatMap((word) => [`%${word}%`, `% ${word} %`]));
+    });
+    if (query.beforeId !== undefined) {
+      conditions.push('(timestamp, id) < (SELECT oldest.timestamp, oldest.id FROM memory oldest WHERE oldest.id = ?)');
+      values.push(BigInt(query.beforeId));
+    }
+    const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
     const memories = this.dbService
       .getDb()
       .prepare(
@@ -102,19 +192,28 @@ export class MemoryRepository extends Repository {
             SELECT * FROM memory
             ${where}
             ORDER BY timestamp DESC, id DESC
-            LIMIT 100
+            LIMIT ${MEMORY_LIST_LIMIT}
           ) AS subquery
           ORDER BY subquery.timestamp ASC, subquery.id ASC;
         `,
       )
       .safeIntegers()
-      .all(...exclude) as MemoryRow[];
+      .all(...values) as MemoryRow[];
 
     return this.withNameTags(memories.map(toMemoryEntity)).map((memory) => withDisplayContent(memory));
   }
 
-  // V-4: owner (memory_index) + participant names for the renderer's "Milo (thought):"
-  // tags. One batched pass per list; a missing index/participant just leaves the tag off.
+  // The Sim day of the newest memory that has one
+  getLatestGameDay(): number | undefined {
+    const row = this.dbService
+      .getDb()
+      .prepare('SELECT game_day FROM memory_index WHERE game_day IS NOT NULL ORDER BY memory_id DESC LIMIT 1')
+      .get() as { game_day: number } | undefined;
+    return row?.game_day;
+  }
+
+  // V-4: owner and Sim day (memory_index) + participant names, for the renderer's "Milo (thought):"
+  // tags and day headings. One batched pass per list; a missing index/participant just leaves the tag off.
   withNameTags(memories: MemoryEntity[]): MemoryEntity[] {
     // Memory ids are strings app-side (64-bit game handles); bind them as bigint
     const ids = memories.map((memory) => memory.id).filter((id): id is string => typeof id === 'string');
@@ -126,13 +225,23 @@ export class MemoryRepository extends Repository {
       const bigIntIds = ids.map((id) => BigInt(id));
       const owners = this.dbService
         .getDb()
-        .prepare(`SELECT memory_id, owner_participant_id FROM memory_index WHERE memory_id IN (${placeholders})`)
+        .prepare(
+          `SELECT memory_id, owner_participant_id, game_day FROM memory_index WHERE memory_id IN (${placeholders})`,
+        )
         .safeIntegers()
-        .all(bigIntIds) as { memory_id: bigint | number; owner_participant_id: bigint | number | null }[];
+        .all(bigIntIds) as {
+        memory_id: bigint | number;
+        owner_participant_id: bigint | number | null;
+        game_day: bigint | number | null;
+      }[];
       const ownerByMemory = new Map<string, string>();
+      const gameDayByMemory = new Map<string, number>();
       owners.forEach((row) => {
         if (row.owner_participant_id !== null) {
           ownerByMemory.set(String(row.memory_id), String(row.owner_participant_id));
+        }
+        if (row.game_day !== null) {
+          gameDayByMemory.set(String(row.memory_id), Number(row.game_day));
         }
       });
       const links = this.dbService
@@ -170,6 +279,7 @@ export class MemoryRepository extends Repository {
           owner_participant_id: owner,
           owner_name: owner ? nameById.get(owner) : undefined,
           participant_names: namesByMemory.get(memory.id),
+          game_day: gameDayByMemory.get(memory.id),
         };
       });
     } catch (error) {
@@ -349,7 +459,7 @@ export class MemoryRepository extends Repository {
   // returned nothing at all. Measured on the live save 2026-09-05: 30,378 of ~30,522
   // memory_index rows have game_day NULL, against 13 on the current day. The stamp is
   // written on create but only `if (gameDay !== undefined)`, and gameDayProvider is
-  // undefined whenever no state report is loaded, so most rows never get one. Ehren had
+  // undefined until the save has heard its first day, so old rows have none. Ehren had
   // 1,188 rows and none on day 605; the question was not built at all, which is worse than
   // the bug it replaced. So an unstamped row is included and a row stamped with a DIFFERENT
   // day is excluded, and the most-recent-N bound does the rest of the work: a Sim makes
@@ -556,8 +666,8 @@ export class MemoryRepository extends Repository {
       // The game day this memory was made on, so retrieval can decay on the clock the
       // sim lives in rather than on wall-clock hours. Written for EVERY memory, not just
       // ones carrying an index, because "how long ago was this for the sim" is not a
-      // property only private rows have. Undefined with no state report loaded (the
-      // scenario tester, tests, the main menu) and retrieval falls back to real time.
+      // property only private rows have. Undefined until the save has heard its first
+      // day from the game, and retrieval falls back to real time.
       const gameDay = this.gameDayProvider?.();
       if (gameDay !== undefined) {
         this.dbService

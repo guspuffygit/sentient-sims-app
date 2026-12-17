@@ -551,7 +551,7 @@ export class ApiContext {
     });
     this._memoryRepository.setGameDayProvider(() => {
       try {
-        return this._simStateCache.getReport()?.lot?.clock?.absolute_day;
+        return this.getToday();
       } catch {
         return undefined;
       }
@@ -676,6 +676,12 @@ export class ApiContext {
       this._mappingReviewService = new MappingReviewService(this);
     }
     return this._mappingReviewService;
+  }
+
+  // The Sim day it is now. Before the game's first report that is the day the save left off on.
+  // Throws when the game has named no day and no save is loaded.
+  getToday(): number | undefined {
+    return this._simStateCache.getGameDay() ?? this._memoryRepository.getLatestGameDay();
   }
 
   get simStateCache(): SimStateCache {

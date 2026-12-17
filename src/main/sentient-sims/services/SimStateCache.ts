@@ -1,6 +1,7 @@
 import log from 'electron-log';
 import { LotBlock, SimStateEntry, SimStateReport } from '../models/SimStateReport';
 import { PerceptionSnapshot } from '../models/PerceptionSnapshot';
+import { notifyGameDayChanged } from '../util/notifyRenderer';
 
 // Report cadence on the mod side is 5s; past 3 missed windows the stream is stale —
 // which in practice means the game is zone-loading, paused-and-heartbeating (allowed),
@@ -18,6 +19,9 @@ export class SimStateCache {
   private receivedAt = 0;
 
   private lastSeq = 0;
+
+  // Outlives a paused heartbeat, which replaces the report and carries no clock
+  private gameDay?: number;
 
   private readonly simEntries = new Map<string, SimStateEntry>();
 
@@ -41,6 +45,11 @@ export class SimStateCache {
     this.lastSeq = Math.max(this.lastSeq, report.seq);
     this.latestReport = report;
     this.receivedAt = Date.now();
+    const gameDay = report.lot?.clock?.absolute_day;
+    if (gameDay !== undefined && gameDay !== this.gameDay) {
+      this.gameDay = gameDay;
+      notifyGameDayChanged(gameDay);
+    }
     if (report.lot?.lot_id) {
       this.lotBlocks.set(report.lot.lot_id, { lot: report.lot, seenAt: this.receivedAt });
     }
@@ -86,6 +95,16 @@ export class SimStateCache {
     return this.latestReport;
   }
 
+  // The Sim day it is now, also while the game is paused
+  getGameDay(): number | undefined {
+    return this.gameDay;
+  }
+
+  // Another save has its own calendar
+  clearGameDay() {
+    this.gameDay = undefined;
+  }
+
   getSim(simId: string): SimStateEntry | undefined {
     return this.simEntries.get(simId);
   }
@@ -110,6 +129,7 @@ export class SimStateCache {
     this.latestReport = undefined;
     this.receivedAt = 0;
     this.lastSeq = 0;
+    this.gameDay = undefined;
     this.simEntries.clear();
     this.lotBlocks.clear();
   }

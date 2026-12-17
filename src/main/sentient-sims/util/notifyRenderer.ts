@@ -496,6 +496,10 @@ export function notifyMapAnimation(event: WWInteractionEvent) {
   notifyAllWindows('on-map-animation', event);
 }
 
+export function notifyGameDayChanged(gameDay: number) {
+  notifyAllWindows('on-game-day-changed', gameDay);
+}
+
 export function notifySimsChanged() {
   log.debug('Notifying renderer sims changed');
   notifyAllWindows('on-sims-changed');

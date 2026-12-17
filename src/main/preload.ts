@@ -114,6 +114,11 @@ const electronHandler = {
 
     return () => ipcRenderer.removeListener('on-location-changed', callback);
   },
+  onGameDayChanged: (callback: IpcCallback) => {
+    ipcRenderer.on('on-game-day-changed', callback);
+
+    return () => ipcRenderer.removeListener('on-game-day-changed', callback);
+  },
   onSimsChanged: (callback: IpcCallback) => {
     ipcRenderer.on('on-sims-changed', callback);
 
