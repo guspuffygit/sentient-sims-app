@@ -18,6 +18,8 @@ const backend = vi.hoisted(() => ({
   heldSim: undefined as string | undefined,
   // The search text of every list the page asked for
   searches: [] as string[],
+  // Every list the page asks for fails
+  failLists: false,
   // The app's pushes to the page, by the name the page listens under
   push: new Map<string, (event: unknown, payload?: unknown) => void>(),
 }));
@@ -44,6 +46,9 @@ vi.mock('main/sentient-sims/clients/SentientSimsAppClient', () => ({
       getMemories: async (query: MemoryListQuery = {}) => {
         const { participantId, search } = query;
         backend.searches.push(search ?? '');
+        if (backend.failLists) {
+          throw new Error('the app did not answer');
+        }
         const rows = overTheWire(repository().getMemories([], query));
         if (participantId !== undefined && participantId === backend.heldSim) {
           await new Promise<void>((resolve) => {
@@ -130,13 +135,15 @@ const OUTCOME_NOTE =
   "Marisol Vega tried 'take_shower' and it was canceled (<EnqueueResult: Bills: utility is shut off.>).";
 const THOUGHT = 'I told him <NO_COMMA> twice and he still laughed.';
 
-async function settle() {
+async function wait(ms: number) {
   await act(async () => {
     await new Promise((resolve) => {
-      setTimeout(resolve, 20);
+      setTimeout(resolve, ms);
     });
   });
 }
+
+const settle = () => wait(20);
 
 let renderer: ReactTestRenderer | undefined;
 
@@ -216,6 +223,7 @@ describe('Memories page editor', () => {
     backend.showMessage = vi.fn();
     backend.heldId = undefined;
     backend.heldSim = undefined;
+    backend.failLists = false;
     backend.release = undefined;
 
     // An outcome row: no content, its text sits in the AI-only observation
@@ -345,6 +353,12 @@ describe('Memories page Sim picker', () => {
     await settle();
   }
 
+  // A new memory the page has to ask the app about before it shows
+  async function pushNewMemory(memory: unknown) {
+    await push('onNewMemoryAdded', memory);
+    await wait(550);
+  }
+
   function shown(): string[] {
     return listRows().map((row) => (row.props.children as unknown[])[1] as string);
   }
@@ -365,6 +379,7 @@ describe('Memories page Sim picker', () => {
     backend.showMessage = vi.fn();
     backend.heldId = undefined;
     backend.heldSim = undefined;
+    backend.failLists = false;
     backend.release = undefined;
 
     ctx.participantRepository.getParticipants([MARISOL, JULIO, ALMA]);
@@ -421,10 +436,10 @@ describe('Memories page Sim picker', () => {
   it('adds a new memory to the list only when the picked Sim is in it', async () => {
     await pick('Marisol Vega');
 
-    await push('onNewMemoryAdded', remember('Julio burns the toast.', JULIO));
+    await pushNewMemory(remember('Julio burns the toast.', JULIO));
     expect(shown()).toHaveLength(2);
 
-    await push('onNewMemoryAdded', remember('Marisol laughs at the toast.', MARISOL));
+    await pushNewMemory(remember('Marisol laughs at the toast.', MARISOL));
     expect(shown()).toEqual([
       'Marisol waters the garden.',
       'Marisol and Julio argue about rent.',
@@ -478,11 +493,7 @@ describe('Memories page Sim picker', () => {
 
     async function search(text: string) {
       await type(searchBox(), text);
-      await act(async () => {
-        await new Promise((resolve) => {
-          setTimeout(resolve, 300);
-        });
-      });
+      await wait(300);
     }
 
     function kind(label: string): ReactTestInstance {
@@ -571,10 +582,10 @@ describe('Memories page Sim picker', () => {
     it('adds a new memory to a searched list only when it matches', async () => {
       await search('rent');
 
-      await push('onNewMemoryAdded', remember('Alma feeds the cat.', ALMA));
+      await pushNewMemory(remember('Alma feeds the cat.', ALMA));
       expect(shown()).toHaveLength(1);
 
-      await push('onNewMemoryAdded', remember('Alma pays the rent.', ALMA));
+      await pushNewMemory(remember('Alma pays the rent.', ALMA));
       expect(shown()).toEqual(['Marisol and Julio argue about rent.', 'Alma pays the rent.']);
     });
 
@@ -586,11 +597,36 @@ describe('Memories page Sim picker', () => {
       expect(editorField('Content')?.props.value).toBe('Marisol waters the roses.');
     });
 
-    it('closes an open memory when its save closes', async () => {
+    it('asks for the list once for a burst of new memories', async () => {
+      await search('rent');
+      backend.searches = [];
+
+      await push('onNewMemoryAdded', remember('Alma pays the rent.', ALMA));
+      await push('onNewMemoryAdded', remember('Alma feeds the cat.', ALMA));
+      await pushNewMemory(remember('Julio pays the rent.', JULIO));
+      expect(backend.searches).toEqual(['rent']);
+      expect(shown()).toEqual(['Marisol and Julio argue about rent.', 'Alma pays the rent.', 'Julio pays the rent.']);
+    });
+
+    it('closes an open memory when its save closes or another one loads', async () => {
       await click(listRows()[0]);
       await push('onDatabaseUnloaded');
-
       expect(button('Save')).toBeUndefined();
+
+      await push('onDatabaseLoaded');
+      await click(listRows()[0]);
+      expect(button('Save')).toBeDefined();
+      await push('onDatabaseLoaded');
+      expect(button('Save')).toBeUndefined();
+    });
+
+    it('drops a filtered list, and says so, when the full one cannot be loaded', async () => {
+      await search('rent');
+      backend.failLists = true;
+      await search('');
+
+      expect(shown()).toEqual([]);
+      expect(backend.showMessage).toHaveBeenCalledWith('Could not load the memories.', 'error');
     });
 
     it('says when the whole list is on the page, with a filter on too', async () => {
@@ -653,7 +689,7 @@ describe('Memories page Sim picker', () => {
       await click(button('Load older memories'));
       expect(shown()).toHaveLength(PAGE + 5);
 
-      await push('onNewMemoryAdded', remember('Alma falls asleep.', ALMA));
+      await pushNewMemory(remember('Alma falls asleep.', ALMA));
       expect(shown()).toHaveLength(PAGE + 6);
       expect(shown()[0]).toBe('Alma counts sheep number 0.');
       expect(shown().at(-1)).toBe('Alma falls asleep.');

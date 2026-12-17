@@ -30,7 +30,7 @@ const notAnotherSimsInnerRowSql = `
   OR (
     NOT EXISTS (SELECT 1 FROM memory_index WHERE memory_id = memory.id AND owner_participant_id IS NOT NULL)
     AND (
-      NOT EXISTS (SELECT 1 FROM memory_participants WHERE memory_id = memory.id AND participant_id != ?)
+      memory.id NOT IN (SELECT memory_id FROM memory_participants WHERE participant_id != ?)
       OR EXISTS (
         SELECT 1 FROM participant
         WHERE participant.id = ? AND substr(memory.content, 1, length(name) + 2) = name || ' ('
@@ -55,8 +55,8 @@ const shownTextSql = `replace(
     THEN COALESCE(pre_action, '') ELSE '' END,
   '’', '''')`;
 
-// One searched word: anywhere in the text, or a whole first or last name of a Sim who was there.
-// Takes the word as two LIKE patterns.
+// One spelling of a searched word: anywhere in the text, or a whole first or last name of a Sim
+// who was there. Takes the word as two LIKE patterns.
 const searchedWordSql = `(
   ${shownTextSql} LIKE ? ESCAPE '\\'
   OR id IN (
@@ -66,13 +66,23 @@ const searchedWordSql = `(
   )
 )`;
 
-// The words of a search with LIKE's own wildcards taken literally
-function searchedWords(search: string): string[] {
+// LIKE ignores letter case for A to Z only, so a word with any other letter is also
+// looked for in lower case and with a capital
+function spellings(word: string): string[] {
+  if (/^[ -~]*$/.test(word)) {
+    return [word];
+  }
+  const lower = word.toLowerCase();
+  return [...new Set([word, lower, lower.charAt(0).toUpperCase() + lower.slice(1)])];
+}
+
+// The words of a search with LIKE's own wildcards taken literally, each in its spellings
+function searchedWords(search: string): string[][] {
   return search
     .replace(/’/g, "'")
     .split(/\s+/)
     .filter((word) => word.length > 0)
-    .map((word) => word.replace(/[\\%_]/g, '\\$&'));
+    .map((word) => spellings(word.replace(/[\\%_]/g, '\\$&')));
 }
 
 export class MemoryRepository extends Repository {
@@ -165,9 +175,9 @@ export class MemoryRepository extends Repository {
     if (query.kinds && query.kinds.length > 0) {
       conditions.push(`(${query.kinds.map((kind) => `(${memoryKindSql[kind]})`).join(' OR ')})`);
     }
-    searchedWords(query.search ?? '').forEach((word) => {
-      conditions.push(searchedWordSql);
-      values.push(`%${word}%`, `% ${word} %`);
+    searchedWords(query.search ?? '').forEach((words) => {
+      conditions.push(`(${words.map(() => searchedWordSql).join(' OR ')})`);
+      values.push(...words.flatMap((word) => [`%${word}%`, `% ${word} %`]));
     });
     if (query.beforeId !== undefined) {
       conditions.push('(timestamp, id) < (SELECT oldest.timestamp, oldest.id FROM memory oldest WHERE oldest.id = ?)');

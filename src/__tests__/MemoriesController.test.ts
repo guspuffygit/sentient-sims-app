@@ -1,9 +1,10 @@
 import * as fs from 'fs';
 import { Server } from 'http';
 import { runApi } from 'main/sentient-sims/api';
+import { MemoriesClient } from 'main/sentient-sims/clients/MemoriesClient';
 import { ParticipantDTO } from 'main/sentient-sims/db/dto/ParticipantDTO';
 import { MemoryEntity } from 'main/sentient-sims/db/entities/MemoryEntity';
-import { MEMORY_KINDS } from 'main/sentient-sims/models/MemoryListQuery';
+import { MEMORY_KINDS, MemoryListQuery } from 'main/sentient-sims/models/MemoryListQuery';
 import { mockApiContext } from './util';
 
 describe('MemoriesController', () => {
@@ -142,6 +143,34 @@ describe('MemoriesController', () => {
         'The bill was paid.',
       ]);
       expect(await texts({ search: 'bill rain' })).toEqual([]);
+    });
+
+    it('ignores letter case beyond A to Z too, in the text and in names', async () => {
+      const [emile] = ctx.participantRepository.getParticipants([{ id: '83', fullName: 'Émile Жуков' }]);
+      ctx.memoryRepository.createMemory({
+        memory: { location_id: 3, event_type: 'chat', content: 'Привет, как дела? Très bien.' },
+        participants: [emile],
+      });
+      const found = async (search: string) => (await list({ participant_id: '83', search })).length;
+
+      expect(await found('привет')).toBe(1);
+      expect(await found('Дела')).toBe(1);
+      expect(await found('TRÈS')).toBe(1);
+      expect(await found('émile')).toBe(1);
+      expect(await found('жуков')).toBe(1);
+      expect(await found('пока')).toBe(0);
+    });
+
+    it('answers the app client the same way', async () => {
+      const client = new MemoriesClient(apiUrl);
+      const [first, second] = await client.getMemories({ participantId: '81', search: 'bill' });
+      expect([first.content, second.content]).toEqual(['They split the bill 50/50.', 'The bill was too high.']);
+
+      const contents = async (query: MemoryListQuery) =>
+        (await client.getMemories({ participantId: '81', ...query })).map((memory) => memory.content);
+      expect(await contents({ search: ' ', kinds: ['diary', 'woohoo'] })).toEqual(['A quiet day.', 'A closed door.']);
+      expect(await contents({ search: 'bill', beforeId: String(second.id) })).toEqual(['They split the bill 50/50.']);
+      expect(await client.getMemories()).toHaveLength((await list({})).length);
     });
 
     it('takes % and _ as typed, and either apostrophe', async () => {

@@ -32,6 +32,9 @@ const client = new SentientSimsAppClient();
 
 const SEARCH_DELAY_MS = 250;
 
+// New memories come in bursts, and one refresh shows them all
+const REFRESH_DELAY_MS = 500;
+
 type MemoryFilter = {
   search: string;
   // Empty is every kind
@@ -126,6 +129,9 @@ export default function MemoriesPage() {
   // Counts list loads, so an answer for an earlier pick is dropped
   const listRequestRef = useRef(0);
   const refreshRequestRef = useRef(0);
+  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Whether the list on the page is one Sim's, or filtered
+  const listNarrowedRef = useRef(false);
   const [memoriesFocused, setMemoriesFocused] = useState(false);
   const memoriesFocusedRef = useRef(memoriesFocused);
   useEffect(() => {
@@ -171,7 +177,7 @@ export default function MemoriesPage() {
 
   const getMemories = useCallback(() => {
     const sim = selectedSimRef.current;
-    const filtered = isFiltered(filterRef.current);
+    const narrowed = sim !== null || isFiltered(filterRef.current);
     listRequestRef.current += 1;
     const request = listRequestRef.current;
     client.memories
@@ -181,6 +187,7 @@ export default function MemoriesPage() {
           throw new Error('The memories were not returned');
         }
         if (request === listRequestRef.current) {
+          listNarrowedRef.current = narrowed;
           setMemories(memoriesResponse);
           setHasOlder(memoriesResponse.length >= MEMORY_LIST_LIMIT);
         }
@@ -188,8 +195,9 @@ export default function MemoriesPage() {
       })
       .catch((error: unknown) => {
         log.error('Error loading memories', error);
-        // Never another list under this Sim's name or these filters
-        if ((sim || filtered) && request === listRequestRef.current) {
+        // Never a list that is not the one asked for
+        if ((narrowed || listNarrowedRef.current) && request === listRequestRef.current) {
+          listNarrowedRef.current = false;
           setMemories([]);
           setHasOlder(undefined);
           showMessage(sim ? `Could not load the memories of ${sim.name}.` : 'Could not load the memories.', 'error');
@@ -214,6 +222,13 @@ export default function MemoriesPage() {
         log.error('Error refreshing memories', error);
       });
   }, [listQuery]);
+
+  const refreshSoon = useCallback(() => {
+    refreshTimerRef.current ??= setTimeout(() => {
+      refreshTimerRef.current = undefined;
+      refreshMemories();
+    }, REFRESH_DELAY_MS);
+  }, [refreshMemories]);
 
   const getOlderMemories = useCallback(
     (beforeId: string) => {
@@ -274,6 +289,8 @@ export default function MemoriesPage() {
   useEffect(
     () => () => {
       clearTimeout(searchTimerRef.current);
+      clearTimeout(refreshTimerRef.current);
+      refreshTimerRef.current = undefined;
     },
     [],
   );
@@ -313,7 +330,7 @@ export default function MemoriesPage() {
     const removeListener = window.electron.onNewMemoryAdded((_event: any, memory: MemoryEntity) => {
       if (selectedSimRef.current || isFiltered(filterRef.current)) {
         // Only the database knows whether the pushed memory fits: ask for the list again
-        refreshMemories();
+        refreshSoon();
       } else {
         addMemory(memory);
       }
@@ -322,7 +339,7 @@ export default function MemoriesPage() {
     return () => {
       removeListener();
     };
-  }, [addMemory, refreshMemories]);
+  }, [addMemory, refreshSoon]);
 
   useEffect(() => {
     const removeListener = window.electron.onSimsChanged(() => {
@@ -360,8 +377,15 @@ export default function MemoriesPage() {
     getSims();
   }, [getMemories, getSims]);
 
+  // An open memory belongs to the save it was opened from: its id is another memory in the next one
+  const closeEditor = useCallback(() => {
+    editorRequestRef.current += 1;
+    setEditedMemory(null);
+  }, []);
+
   useEffect(() => {
     const removeListener = window.electron.onDatabaseLoaded(() => {
+      closeEditor();
       getMemories();
       getSims();
     });
@@ -369,21 +393,19 @@ export default function MemoriesPage() {
     return () => {
       removeListener();
     };
-  }, [getMemories, getSims]);
+  }, [closeEditor, getMemories, getSims]);
 
   useEffect(() => {
     const removeListener = window.electron.onDatabaseUnloaded(() => {
       setMemories([]);
       setHasOlder(undefined);
-      // The open memory belongs to the save that closed
-      editorRequestRef.current += 1;
-      setEditedMemory(null);
+      closeEditor();
     });
 
     return () => {
       removeListener();
     };
-  }, []);
+  }, [closeEditor]);
 
   const handleSetSelectedMemory = useCallback(
     (index: number) => {
