@@ -203,8 +203,17 @@ export class MemoryRepository extends Repository {
     return this.withNameTags(memories.map(toMemoryEntity)).map((memory) => withDisplayContent(memory));
   }
 
-  // V-4: owner (memory_index) + participant names for the renderer's "Milo (thought):"
-  // tags. One batched pass per list; a missing index/participant just leaves the tag off.
+  // The Sim day of the newest memory that has one
+  getLatestGameDay(): number | undefined {
+    const row = this.dbService
+      .getDb()
+      .prepare('SELECT game_day FROM memory_index WHERE game_day IS NOT NULL ORDER BY memory_id DESC LIMIT 1')
+      .get() as { game_day: number } | undefined;
+    return row?.game_day;
+  }
+
+  // V-4: owner and Sim day (memory_index) + participant names, for the renderer's "Milo (thought):"
+  // tags and day headings. One batched pass per list; a missing index/participant just leaves the tag off.
   withNameTags(memories: MemoryEntity[]): MemoryEntity[] {
     // Memory ids are strings app-side (64-bit game handles); bind them as bigint
     const ids = memories.map((memory) => memory.id).filter((id): id is string => typeof id === 'string');
@@ -216,13 +225,23 @@ export class MemoryRepository extends Repository {
       const bigIntIds = ids.map((id) => BigInt(id));
       const owners = this.dbService
         .getDb()
-        .prepare(`SELECT memory_id, owner_participant_id FROM memory_index WHERE memory_id IN (${placeholders})`)
+        .prepare(
+          `SELECT memory_id, owner_participant_id, game_day FROM memory_index WHERE memory_id IN (${placeholders})`,
+        )
         .safeIntegers()
-        .all(bigIntIds) as { memory_id: bigint | number; owner_participant_id: bigint | number | null }[];
+        .all(bigIntIds) as {
+        memory_id: bigint | number;
+        owner_participant_id: bigint | number | null;
+        game_day: bigint | number | null;
+      }[];
       const ownerByMemory = new Map<string, string>();
+      const gameDayByMemory = new Map<string, number>();
       owners.forEach((row) => {
         if (row.owner_participant_id !== null) {
           ownerByMemory.set(String(row.memory_id), String(row.owner_participant_id));
+        }
+        if (row.game_day !== null) {
+          gameDayByMemory.set(String(row.memory_id), Number(row.game_day));
         }
       });
       const links = this.dbService
@@ -260,6 +279,7 @@ export class MemoryRepository extends Repository {
           owner_participant_id: owner,
           owner_name: owner ? nameById.get(owner) : undefined,
           participant_names: namesByMemory.get(memory.id),
+          game_day: gameDayByMemory.get(memory.id),
         };
       });
     } catch (error) {
@@ -646,8 +666,8 @@ export class MemoryRepository extends Repository {
       // The game day this memory was made on, so retrieval can decay on the clock the
       // sim lives in rather than on wall-clock hours. Written for EVERY memory, not just
       // ones carrying an index, because "how long ago was this for the sim" is not a
-      // property only private rows have. Undefined with no state report loaded (the
-      // scenario tester, tests, the main menu) and retrieval falls back to real time.
+      // property only private rows have. Undefined until the save has heard its first
+      // day from the game, and retrieval falls back to real time.
       const gameDay = this.gameDayProvider?.();
       if (gameDay !== undefined) {
         this.dbService

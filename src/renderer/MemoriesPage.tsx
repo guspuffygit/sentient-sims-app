@@ -10,6 +10,7 @@ import SportsEsportsOutlinedIcon from '@mui/icons-material/SportsEsportsOutlined
 import AutoStoriesOutlinedIcon from '@mui/icons-material/AutoStoriesOutlined';
 import EditNoteIcon from '@mui/icons-material/EditNote';
 import AppCard from './AppCard';
+import { dayHeading, simDays } from './memoryDays';
 import { EmptyState } from './components/EmptyState';
 import { MemoryEditInput } from './components/MemoryEditInput';
 import { MemoryFilterBar } from './components/MemoryFilterBar';
@@ -123,6 +124,8 @@ export default function MemoriesPage() {
   // Undefined until a list has loaded
   const [hasOlder, setHasOlder] = useState<boolean | undefined>();
   const [loadingOlder, setLoadingOlder] = useState(false);
+  // The Sim day it is now
+  const [today, setToday] = useState<number | undefined>();
   const cardRef = useRef<HTMLDivElement>(null);
   // The list's height before older memories went in above the ones being read
   const heightBeforeOlderRef = useRef<number | undefined>(undefined);
@@ -163,7 +166,8 @@ export default function MemoriesPage() {
     setMemories((previousMemories) => {
       return previousMemories.map((previousMemory) => {
         if (previousMemory.id === memory.id) {
-          return memory;
+          // An edit made in the game comes back without its day
+          return { ...memory, game_day: memory.game_day ?? previousMemory.game_day };
         }
         return previousMemory;
       });
@@ -341,6 +345,28 @@ export default function MemoriesPage() {
     };
   }, [addMemory, refreshSoon]);
 
+  const getToday = useCallback(() => {
+    client.memories
+      .getToday()
+      .then(({ game_day }) => {
+        setToday(game_day);
+        return game_day;
+      })
+      .catch((error: unknown) => {
+        log.error('Error loading the Sim day', error);
+      });
+  }, []);
+
+  useEffect(() => {
+    const removeListener = window.electron.onGameDayChanged((_event: any, gameDay: number) => {
+      setToday(gameDay);
+    });
+
+    return () => {
+      removeListener();
+    };
+  }, []);
+
   useEffect(() => {
     const removeListener = window.electron.onSimsChanged(() => {
       getSims();
@@ -375,7 +401,8 @@ export default function MemoriesPage() {
   useEffect(() => {
     getMemories();
     getSims();
-  }, [getMemories, getSims]);
+    getToday();
+  }, [getMemories, getSims, getToday]);
 
   // An open memory belongs to the save it was opened from: its id is another memory in the next one
   const closeEditor = useCallback(() => {
@@ -388,12 +415,13 @@ export default function MemoriesPage() {
       closeEditor();
       getMemories();
       getSims();
+      getToday();
     });
 
     return () => {
       removeListener();
     };
-  }, [closeEditor, getMemories, getSims]);
+  }, [closeEditor, getMemories, getSims, getToday]);
 
   useEffect(() => {
     const removeListener = window.electron.onDatabaseUnloaded(() => {
@@ -552,6 +580,8 @@ export default function MemoriesPage() {
   }
 
   const renderText: any[] = [];
+  const days = simDays(memories);
+  let headingAbove: string | undefined;
 
   memories.forEach((memory, index) => {
     // A content-less memory is served with its observation/pre_action as content so the
@@ -560,6 +590,31 @@ export default function MemoriesPage() {
       .filter((m, i, all) => m && all.indexOf(m) === i)
       .join('\n');
     const tag = memoryNameTag(memory, body);
+    // Memories without a day need a heading only where they would read as part of the day above
+    const heading = dayHeading(days[index], today) ?? (headingAbove && 'Day unknown');
+    if (heading !== headingAbove) {
+      headingAbove = heading;
+      renderText.push(
+        <Typography
+          component="h3"
+          variant="subtitle2"
+          sx={{
+            position: 'sticky',
+            top: 0,
+            zIndex: 1,
+            paddingTop: 1,
+            paddingBottom: 1,
+            marginBottom: 1,
+            borderBottom: 1,
+            borderColor: 'divider',
+            color: 'primary.light',
+            backgroundColor: 'background.paper',
+          }}
+        >
+          {heading}
+        </Typography>,
+      );
+    }
     renderText.push(
       <Typography
         variant="body2"

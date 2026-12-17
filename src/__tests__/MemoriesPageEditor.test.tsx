@@ -75,6 +75,10 @@ vi.mock('main/sentient-sims/clients/SentientSimsAppClient', () => ({
         return Promise.resolve({ text: 'updated' });
       },
       deleteMemory: () => Promise.resolve({ text: 'deleted' }),
+      getToday: () =>
+        Promise.resolve({
+          game_day: backend.ctx?.getToday(),
+        }),
     };
 
     participant = {
@@ -212,6 +216,7 @@ describe('Memories page editor', () => {
           'onMemoryDeleted',
           'onMemoryEdited',
           'onSimsChanged',
+          'onGameDayChanged',
         ].map((name) => [name, listener(name)]),
       ),
     });
@@ -693,6 +698,90 @@ describe('Memories page Sim picker', () => {
       expect(shown()).toHaveLength(PAGE + 6);
       expect(shown()[0]).toBe('Alma counts sheep number 0.');
       expect(shown().at(-1)).toBe('Alma falls asleep.');
+    });
+  });
+
+  describe('day headings', () => {
+    const reachDay = (day: number) => {
+      backend.ctx?.simStateCache.ingest({ type: 'state_report', seq: day, lot: { clock: { absolute_day: day } } });
+    };
+
+    // The headings and the memories, from top to bottom
+    function lines(): string[] {
+      return page()
+        .findAll((node) => node.props.component === 'h3' || node.props.className === 'hoverHighlightTypography')
+        .map((node) =>
+          node.props.component === 'h3'
+            ? `# ${String(node.props.children)}`
+            : ((node.props.children as unknown[])[1] as string),
+        );
+    }
+
+    beforeEach(async () => {
+      repository().deleteAllMemories();
+      reachDay(40);
+      remember('Marisol plants a lemon tree.', MARISOL);
+      remember('Julio waters the lemon tree.', JULIO);
+      reachDay(41);
+      remember('Marisol finds the first lemon.', MARISOL);
+      await push('onDatabaseLoaded');
+    });
+
+    it('puts the Sim day above the memories of that day', () => {
+      expect(lines()).toEqual([
+        '# Yesterday',
+        'Marisol plants a lemon tree.',
+        'Julio waters the lemon tree.',
+        '# Today',
+        'Marisol finds the first lemon.',
+      ]);
+    });
+
+    it('moves on when the game reaches the next day, and dates a new memory', async () => {
+      reachDay(42);
+      await push('onGameDayChanged', 42);
+      await push('onNewMemoryAdded', remember('Julio makes lemonade.', JULIO));
+
+      expect(lines().filter((line) => line.startsWith('#'))).toEqual(['# 2 days ago', '# Yesterday', '# Today']);
+      expect(lines().at(-1)).toBe('Julio makes lemonade.');
+    });
+
+    it('has no heading above memories without a day, unless they come after a day', async () => {
+      const ids = repository()
+        .getMemories()
+        .map((memory) => String(memory.id));
+      const forget = (id: string) =>
+        backend.ctx?.db.getDb().prepare('UPDATE memory_index SET game_day = NULL WHERE memory_id = ?').run(BigInt(id));
+      const backdate = (id: string, timestamp: string) =>
+        backend.ctx?.db.getDb().prepare('UPDATE memory SET timestamp = ? WHERE id = ?').run(timestamp, BigInt(id));
+      forget(ids[0]);
+      backdate(ids[0], '2026-01-01 10:00:00');
+      backdate(ids[1], '2026-01-02 10:00:00');
+      forget(ids[2]);
+      await push('onDatabaseLoaded');
+
+      expect(lines()).toEqual([
+        'Marisol plants a lemon tree.',
+        '# Yesterday',
+        'Julio waters the lemon tree.',
+        '# Day unknown',
+        'Marisol finds the first lemon.',
+      ]);
+    });
+
+    it('counts only the days of a filtered list', async () => {
+      await pick('Julio Brewer');
+      expect(lines()).toEqual(['# Yesterday', 'Julio waters the lemon tree.']);
+    });
+
+    it('keeps the day of a memory edited on the page or in the game', async () => {
+      await click(listRows()[0]);
+      await type(editorField('Content'), 'Marisol plants an orange tree.');
+      await click(button('Save'));
+      const [edited] = storedRows();
+      await push('onMemoryEdited', edited);
+
+      expect(lines().slice(0, 2)).toEqual(['# Yesterday', 'Marisol plants an orange tree.']);
     });
   });
 

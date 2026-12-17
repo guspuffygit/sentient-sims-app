@@ -17,6 +17,8 @@ export type MemoryEntity = {
   owner_name?: string;
   // V-4: renderer-only name tags (stripped from the mod-bound copy via toModMemory)
   participant_names?: string[];
+  // Renderer-only too: the Sim day it was made on, from memory_index
+  game_day?: number;
 };
 
 // Raw memory row as read with safeIntegers() (all INTEGER columns arrive as bigint).
@@ -34,6 +36,7 @@ export function toMemoryEntity(row: MemoryRow): MemoryEntity {
 export function toModMemory(memory: MemoryEntity): MemoryEntity {
   const modRow = { ...memory };
   delete modRow.participant_names;
+  delete modRow.game_day;
   return modRow;
 }
 

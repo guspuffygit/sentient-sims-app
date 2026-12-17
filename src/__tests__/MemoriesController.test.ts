@@ -108,6 +108,54 @@ describe('MemoriesController', () => {
     ]);
   });
 
+  describe('the Sim day', () => {
+    const client = new MemoriesClient(apiUrl);
+    const report = (seq: number, absolute_day: number) => {
+      ctx.simStateCache.ingest({ type: 'state_report', seq, lot: { clock: { absolute_day } } });
+    };
+    const write = (content: string) =>
+      ctx.memoryRepository.createMemory({ memory: { location_id: 4, content, event_type: 'chat' }, participants: [] });
+
+    afterAll(() => {
+      ctx.simStateCache.reset();
+    });
+
+    it('is the one of the game, also while it is paused, and else the one the save left off on', async () => {
+      expect(await client.getToday()).toEqual({});
+
+      report(1, 12);
+      write('A chat on day twelve.');
+      expect(await client.getToday()).toEqual({ game_day: 12 });
+
+      report(2, 13);
+      ctx.simStateCache.ingest({ type: 'state_report', seq: 3, paused: true });
+      expect(await client.getToday()).toEqual({ game_day: 13 });
+
+      ctx.simStateCache.clearGameDay();
+      expect(await client.getToday()).toEqual({ game_day: 12 });
+    });
+
+    it('is stored with a memory made while the game is paused, or before its first report', async () => {
+      const dayOf = async (search: string) => (await client.getMemories({ search }))[0].game_day;
+
+      ctx.simStateCache.clearGameDay();
+      write('A chat before the first report.');
+      expect(await dayOf('before the first')).toBe(12);
+
+      report(4, 14);
+      ctx.simStateCache.ingest({ type: 'state_report', seq: 5, paused: true });
+      write('A chat over a paused game.');
+      expect(await dayOf('over a paused')).toBe(14);
+    });
+
+    it('comes with each memory that has one', async () => {
+      const [memory] = await client.getMemories({ search: 'day twelve' });
+      expect(memory.game_day).toBe(12);
+      const [undated] = await client.getMemories({ search: 'Fine, thanks' });
+      expect(undated).not.toHaveProperty('game_day');
+    });
+  });
+
   describe('search, kinds and before', () => {
     const list = async (params: Record<string, string>) => {
       const res = await fetch(`${apiUrl}/memories?${new URLSearchParams(params).toString()}`);

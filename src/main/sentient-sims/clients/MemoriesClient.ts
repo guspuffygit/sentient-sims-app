@@ -6,6 +6,15 @@ import { axiosClient } from './AxiosClient';
 
 export class MemoriesClient extends ApiClient {
   /**
+   * GET /memories/today
+   * Retrieves the Sim day it is now, absent when no save is loaded.
+   */
+  async getToday(): Promise<{ game_day?: number }> {
+    const response = await axiosClient.get<{ game_day?: number }>(`${this.apiUrl}/memories/today`);
+    return response.data;
+  }
+
+  /**
    * GET /memories
    * Retrieves the newest memories that fit the query, oldest first.
    */
