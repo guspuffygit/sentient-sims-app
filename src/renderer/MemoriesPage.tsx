@@ -127,9 +127,10 @@ export default function MemoriesPage() {
   // The Sim day it is now
   const [today, setToday] = useState<number | undefined>();
   const todayRef = useRef<number | undefined>(undefined);
+  const todayRequestRef = useRef(0);
   const [foldedDays, setFoldedDays] = useState<FoldedDays>(ALL_OPEN);
-  // The day just folded or opened
-  const toggledSectionRef = useRef<HTMLElement | null>(null);
+  // Where the list scrolls once the days just folded or opened are drawn
+  const scrollAfterFoldRef = useRef<((card: HTMLElement) => void) | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   // The list's height before older memories went in above the ones being read
   const heightBeforeOlderRef = useRef<number | undefined>(undefined);
@@ -170,7 +171,7 @@ export default function MemoriesPage() {
     setMemories((previousMemories) => {
       return previousMemories.map((previousMemory) => {
         if (previousMemory.id === memory.id) {
-          // An edit made in the game comes back without its day
+          // An edited memory comes back without its day
           return { ...memory, game_day: memory.game_day ?? previousMemory.game_day };
         }
         return previousMemory;
@@ -352,9 +353,14 @@ export default function MemoriesPage() {
   }, [addMemory, refreshSoon]);
 
   const getToday = useCallback(() => {
+    todayRequestRef.current += 1;
+    const request = todayRequestRef.current;
     client.memories
       .getToday()
       .then(({ game_day }) => {
+        if (request !== todayRequestRef.current) {
+          return undefined;
+        }
         todayRef.current = game_day;
         setToday(game_day);
         return game_day;
@@ -366,6 +372,8 @@ export default function MemoriesPage() {
 
   useEffect(() => {
     const removeListener = window.electron.onGameDayChanged((_event: any, gameDay: number) => {
+      // An answer still on its way is older than this
+      todayRequestRef.current += 1;
       const before = todayRef.current;
       todayRef.current = gameDay;
       setToday(gameDay);
@@ -395,14 +403,11 @@ export default function MemoriesPage() {
     }
   }, [memories]);
 
-  // Folding a day from the middle of it leaves its heading where the reader is
   useLayoutEffect(() => {
-    const card = cardRef.current;
-    const section = toggledSectionRef.current;
-    toggledSectionRef.current = null;
-    if (card && section) {
-      card.scrollTop -= Math.max(0, card.getBoundingClientRect().top - section.getBoundingClientRect().top);
+    if (cardRef.current) {
+      scrollAfterFoldRef.current?.(cardRef.current);
     }
+    scrollAfterFoldRef.current = null;
   }, [foldedDays]);
 
   useEffect(() => {
@@ -411,11 +416,12 @@ export default function MemoriesPage() {
       return;
     }
     // Scroll new memories into view, but only if the user isn't actively interacting with the list.
-    // Read latest focus state via ref so this effect only re-runs when `memories` change.
+    // The day headings show once today is known, and make the list longer.
+    // Read latest focus state via ref so this effect only re-runs when the list changes.
     if (cardRef.current && !memoriesFocusedRef.current) {
       cardRef.current.scrollTop = cardRef.current.scrollHeight;
     }
-  }, [memories]);
+  }, [memories, today]);
 
   // Try to load memories once
   useEffect(() => {
@@ -642,7 +648,11 @@ export default function MemoriesPage() {
         count={`${day.memories.length}${more} ${single ? 'memory' : 'memories'}`}
         folded={isFolded(foldedDays, day.key)}
         onToggle={(section) => {
-          toggledSectionRef.current = section;
+          // Folding a day from the middle of it leaves its heading where the reader is
+          scrollAfterFoldRef.current = (card) => {
+            const above = section ? card.getBoundingClientRect().top - section.getBoundingClientRect().top : 0;
+            card.scrollTop -= Math.max(0, above);
+          };
           setFoldedDays((folded) => toggleDay(folded, day.key));
         }}
       >
@@ -782,6 +792,9 @@ export default function MemoriesPage() {
             foldableDays.length > 0 ? foldableDays.every((day) => isFolded(foldedDays, day.key)) : undefined
           }
           onFoldAllDays={(folded) => {
+            scrollAfterFoldRef.current = (card) => {
+              card.scrollTop = card.scrollHeight;
+            };
             setFoldedDays(folded ? ALL_FOLDED : ALL_OPEN);
           }}
         />

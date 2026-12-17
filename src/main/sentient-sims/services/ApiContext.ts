@@ -679,7 +679,7 @@ export class ApiContext {
   }
 
   // The Sim day it is now. Before the game's first report that is the day the save left off on.
-  // Throws when no save is loaded.
+  // Throws when the game has named no day and no save is loaded.
   getToday(): number | undefined {
     return this._simStateCache.getGameDay() ?? this._memoryRepository.getLatestGameDay();
   }

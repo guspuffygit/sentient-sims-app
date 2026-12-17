@@ -459,7 +459,7 @@ export class MemoryRepository extends Repository {
   // returned nothing at all. Measured on the live save 2026-09-05: 30,378 of ~30,522
   // memory_index rows have game_day NULL, against 13 on the current day. The stamp is
   // written on create but only `if (gameDay !== undefined)`, and gameDayProvider is
-  // undefined whenever no state report is loaded, so most rows never get one. Ehren had
+  // undefined until the save has heard its first day, so old rows have none. Ehren had
   // 1,188 rows and none on day 605; the question was not built at all, which is worse than
   // the bug it replaced. So an unstamped row is included and a row stamped with a DIFFERENT
   // day is excluded, and the most-recent-N bound does the rest of the work: a Sim makes

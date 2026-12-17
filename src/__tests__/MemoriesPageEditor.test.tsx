@@ -18,6 +18,10 @@ const backend = vi.hoisted(() => ({
   heldSim: undefined as string | undefined,
   // The search text of every list the page asked for
   searches: [] as string[],
+  // The answer about the Sim day is held back the same way
+  holdToday: false,
+  // The list's scroller, as tall as what it holds
+  card: { scrollTop: 0, scrollHeight: 0 },
   // Every list the page asks for fails
   failLists: false,
   // The app's pushes to the page, by the name the page listens under
@@ -75,10 +79,15 @@ vi.mock('main/sentient-sims/clients/SentientSimsAppClient', () => ({
         return Promise.resolve({ text: 'updated' });
       },
       deleteMemory: () => Promise.resolve({ text: 'deleted' }),
-      getToday: () =>
-        Promise.resolve({
-          game_day: backend.ctx?.getToday(),
-        }),
+      getToday: async () => {
+        const game_day = backend.ctx?.getToday();
+        if (backend.holdToday) {
+          await new Promise<void>((resolve) => {
+            backend.release = resolve;
+          });
+        }
+        return { game_day };
+      },
     };
 
     participant = {
@@ -101,13 +110,18 @@ vi.mock('@mui/material', async () => {
     Component.displayName = name;
     return Component;
   };
-  return Object.fromEntries(
+  const Card = ({ children, ref }: { children?: unknown; ref?: { current: unknown } }) => {
+    if (ref) {
+      ref.current = backend.card;
+    }
+    return h(Fragment, null, children as never);
+  };
+  const standIns = Object.fromEntries(
     [
       'Autocomplete',
       'Box',
       'Button',
       'ButtonBase',
-      'Card',
       'CardActions',
       'CardContent',
       'Chip',
@@ -116,6 +130,7 @@ vi.mock('@mui/material', async () => {
       'Typography',
     ].map((name) => [name, standIn(name)]),
   );
+  return { ...standIns, Card };
 });
 vi.mock('renderer/AppCard', async () => {
   const { createElement: h, Fragment } = await import('react');
@@ -849,6 +864,64 @@ describe('Memories page Sim picker', () => {
 
       expect(lines().at(-1)).toBe('# Today');
       expect(counts()).toEqual(['2 memories', '2 memories']);
+    });
+
+    describe('scrolling', () => {
+      const ROW = 20;
+      const remount = async () => {
+        const MemoriesPage = (await import('renderer/MemoriesPage')).default;
+        renderer?.unmount();
+        await act(() => {
+          renderer = create(createElement(MemoriesPage));
+        });
+        await settle();
+      };
+
+      beforeEach(() => {
+        backend.card = {
+          scrollTop: 0,
+          get scrollHeight() {
+            return lines().length * ROW;
+          },
+        };
+      });
+
+      afterEach(() => {
+        backend.holdToday = false;
+        backend.card = { scrollTop: 0, scrollHeight: 0 };
+      });
+
+      it('opens at the newest memory when the day is known after the list', async () => {
+        backend.holdToday = true;
+        await remount();
+        expect(lines()).toHaveLength(3);
+        expect(backend.card.scrollTop).toBe(3 * ROW);
+
+        await act(() => {
+          backend.release?.();
+        });
+        await settle();
+        expect(lines()).toHaveLength(5);
+        expect(backend.card.scrollTop).toBe(5 * ROW);
+      });
+
+      it('is at the newest memory after all days are opened', async () => {
+        await click(button('Collapse all days'));
+        await click(button('Open all days'));
+        expect(backend.card.scrollTop).toBe(5 * ROW);
+      });
+
+      it('keeps the newer day when an earlier answer comes late', async () => {
+        backend.holdToday = true;
+        await remount();
+        reachDay(42);
+        await push('onGameDayChanged', 42);
+        await act(() => {
+          backend.release?.();
+        });
+        await settle();
+        expect(lines()[0]).toBe('# 2 days ago');
+      });
     });
 
     it('opens the days for a search, and keeps them folded for a Sim', async () => {

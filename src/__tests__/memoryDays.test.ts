@@ -51,10 +51,13 @@ describe('dayHeading', () => {
     expect(dayHeading(1, 10)).toBe('9 days ago');
   });
 
-  it('says nothing without a Sim day, without today, and for a day still to come', () => {
+  it('says so when the save was loaded again from an earlier day', () => {
+    expect(dayHeading(11, 10)).toBe('A later day');
+  });
+
+  it('says nothing without a Sim day, or without today', () => {
     expect(dayHeading(undefined, 10)).toBeUndefined();
     expect(dayHeading(10, undefined)).toBeUndefined();
-    expect(dayHeading(11, 10)).toBeUndefined();
   });
 });
 
@@ -67,6 +70,14 @@ describe('groupByDay', () => {
     ]);
     expect(days.map((day) => day.memories.map(({ index }) => index))).toEqual([[0, 1], [2]]);
     expect(groupByDay([], 4)).toEqual([]);
+  });
+
+  it('puts the days still to come under one heading', () => {
+    expect(groupByDay(list(9, 10, 11, 9, 9), 9).map(({ key, heading }) => [key, heading])).toEqual([
+      ['9', 'Today'],
+      ['A later day', 'A later day'],
+      ['9', 'Today'],
+    ]);
   });
 
   it('leaves the memories without a heading when today is not known', () => {

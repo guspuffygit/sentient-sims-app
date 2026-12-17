@@ -14,8 +14,8 @@ function withinAnHour(a: MemoryEntity, b: MemoryEntity): boolean {
   return first !== undefined && second !== undefined && Math.abs(first.getTime() - second.getTime()) <= HOUR_MS;
 }
 
-// The Sim day of each memory in a list, oldest first. A memory made while the game was paused
-// has none stored and takes the day of the nearest one made within the hour. A single memory
+// The Sim day of each memory in a list, oldest first. One without a stored day takes the day of
+// the dated memory before it, else after it, when that was made within the hour. A single memory
 // that falls between two of the same day belongs to it: around midnight a scene can be stored
 // after the next day's first memories.
 export function simDays(memories: MemoryEntity[]): (number | undefined)[] {
@@ -37,11 +37,18 @@ export function simDays(memories: MemoryEntity[]): (number | undefined)[] {
   });
 }
 
-// "2 days ago" in Sim days. Nothing for a memory without a Sim day, or from a day the loaded
-// save has not reached.
+const DAY_UNKNOWN = 'Day unknown';
+
+// Memories from days played before the save was loaded again from an earlier one
+const LATER_DAY = 'A later day';
+
+// "2 days ago" in Sim days. Nothing for a memory without a Sim day.
 export function dayHeading(day: number | undefined, today: number | undefined): string | undefined {
-  if (day === undefined || today === undefined || day > today) {
+  if (day === undefined || today === undefined) {
     return undefined;
+  }
+  if (day > today) {
+    return LATER_DAY;
   }
   const ago = today - day;
   if (ago === 0) {
@@ -49,8 +56,6 @@ export function dayHeading(day: number | undefined, today: number | undefined): 
   }
   return ago === 1 ? 'Yesterday' : `${ago} days ago`;
 }
-
-const DAY_UNKNOWN = 'Day unknown';
 
 export type DayOfMemories = {
   // Stays the same when the next Sim day turns Today into Yesterday
@@ -70,10 +75,11 @@ export function groupByDay(memories: MemoryEntity[], today: number | undefined):
     const above = groups.at(-1);
     const own = dayHeading(days[index], today);
     const heading = own ?? (above?.heading && DAY_UNKNOWN);
+    const key = !own || own === LATER_DAY ? (heading ?? DAY_UNKNOWN) : String(days[index]);
     if (above && above.heading === heading) {
       above.memories.push({ memory, index });
     } else {
-      groups.push({ key: own ? String(days[index]) : 'unknown', heading, memories: [{ memory, index }] });
+      groups.push({ key, heading, memories: [{ memory, index }] });
     }
   });
   return groups;

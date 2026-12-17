@@ -148,6 +148,19 @@ describe('MemoriesController', () => {
       expect(await dayOf('over a paused')).toBe(14);
     });
 
+    it('is not carried over to another save', async () => {
+      report(6, 40);
+      ctx.db.loadDatabase({ sessionId: '5151', saveId: '2' });
+      expect(await client.getToday()).toEqual({});
+
+      write('The first chat of another save.');
+      const [memory] = await client.getMemories({ search: 'another save' });
+      expect(memory.content).toBe('The first chat of another save.');
+      expect(memory).not.toHaveProperty('game_day');
+
+      ctx.db.loadDatabase({ sessionId: '5150', saveId: '1' });
+    });
+
     it('comes with each memory that has one', async () => {
       const [memory] = await client.getMemories({ search: 'day twelve' });
       expect(memory.game_day).toBe(12);
