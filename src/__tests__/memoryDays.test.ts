@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { MemoryEntity, toModMemory } from 'main/sentient-sims/db/entities/MemoryEntity';
-import { dayHeading, simDays } from 'renderer/memoryDays';
+import {
+  ALL_FOLDED,
+  ALL_OPEN,
+  dayHeading,
+  groupByDay,
+  isFolded,
+  simDays,
+  startDay,
+  toggleDay,
+} from 'renderer/memoryDays';
 
 // One memory a minute from noon, with these Sim days stored
 function list(...days: (number | undefined)[]): MemoryEntity[] {
@@ -46,6 +55,39 @@ describe('dayHeading', () => {
     expect(dayHeading(undefined, 10)).toBeUndefined();
     expect(dayHeading(10, undefined)).toBeUndefined();
     expect(dayHeading(11, 10)).toBeUndefined();
+  });
+});
+
+describe('groupByDay', () => {
+  it('cuts the list into days and keeps each memory at its place in the list', () => {
+    const days = groupByDay(list(3, 3, 4), 4);
+    expect(days.map(({ key, heading }) => [key, heading])).toEqual([
+      ['3', 'Yesterday'],
+      ['4', 'Today'],
+    ]);
+    expect(days.map((day) => day.memories.map(({ index }) => index))).toEqual([[0, 1], [2]]);
+    expect(groupByDay([], 4)).toEqual([]);
+  });
+
+  it('leaves the memories without a heading when today is not known', () => {
+    expect(groupByDay(list(3, 4), undefined)).toMatchObject([{ heading: undefined, memories: [{}, {}] }]);
+  });
+});
+
+describe('folded days', () => {
+  it('folds one day, or all but one', () => {
+    expect(isFolded(toggleDay(ALL_OPEN, '3'), '3')).toBe(true);
+    expect(isFolded(toggleDay(ALL_OPEN, '3'), '4')).toBe(false);
+    expect(isFolded(toggleDay(ALL_FOLDED, '3'), '3')).toBe(false);
+    expect(isFolded(toggleDay(ALL_FOLDED, '3'), '4')).toBe(true);
+    expect(toggleDay(toggleDay(ALL_OPEN, '3'), '3')).toEqual(ALL_OPEN);
+  });
+
+  it('starts a new day like the day before it', () => {
+    expect(isFolded(startDay(toggleDay(ALL_FOLDED, '3'), 4, 3), '4')).toBe(false);
+    expect(isFolded(startDay(toggleDay(ALL_OPEN, '3'), 4, 3), '4')).toBe(true);
+    expect(startDay(ALL_FOLDED, 4, 3)).toBe(ALL_FOLDED);
+    expect(startDay(ALL_OPEN, 4, undefined)).toBe(ALL_OPEN);
   });
 });
 

@@ -49,3 +49,55 @@ export function dayHeading(day: number | undefined, today: number | undefined): 
   }
   return ago === 1 ? 'Yesterday' : `${ago} days ago`;
 }
+
+const DAY_UNKNOWN = 'Day unknown';
+
+export type DayOfMemories = {
+  // Stays the same when the next Sim day turns Today into Yesterday
+  key: string;
+  // None for the memories above the first day
+  heading?: string;
+  // Each with its place in the whole list
+  memories: { memory: MemoryEntity; index: number }[];
+};
+
+// The list cut into its Sim days. Memories without a day need a heading only where they would
+// read as part of the day above.
+export function groupByDay(memories: MemoryEntity[], today: number | undefined): DayOfMemories[] {
+  const days = simDays(memories);
+  const groups: DayOfMemories[] = [];
+  memories.forEach((memory, index) => {
+    const above = groups.at(-1);
+    const own = dayHeading(days[index], today);
+    const heading = own ?? (above?.heading && DAY_UNKNOWN);
+    if (above && above.heading === heading) {
+      above.memories.push({ memory, index });
+    } else {
+      groups.push({ key: own ? String(days[index]) : 'unknown', heading, memories: [{ memory, index }] });
+    }
+  });
+  return groups;
+}
+
+// Which days are folded: every day like `rest`, except the ones named
+export type FoldedDays = { rest: boolean; except: string[] };
+
+export const ALL_OPEN: FoldedDays = { rest: false, except: [] };
+export const ALL_FOLDED: FoldedDays = { rest: true, except: [] };
+
+export function isFolded(folded: FoldedDays, key: string): boolean {
+  return folded.except.includes(key) ? !folded.rest : folded.rest;
+}
+
+export function toggleDay(folded: FoldedDays, key: string): FoldedDays {
+  return {
+    ...folded,
+    except: folded.except.includes(key) ? folded.except.filter((other) => other !== key) : [...folded.except, key],
+  };
+}
+
+// A new Sim day starts the way the day before it is, so an open Today stays open past midnight
+export function startDay(folded: FoldedDays, day: number, before: number | undefined): FoldedDays {
+  const same = before === undefined || isFolded(folded, String(day)) === isFolded(folded, String(before));
+  return same ? folded : toggleDay(folded, String(day));
+}

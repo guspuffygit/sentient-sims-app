@@ -1,7 +1,7 @@
 import { Box, Button, Card, CardActions, CardContent, Chip, Snackbar, Typography } from '@mui/material';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import VisibilityIcon from '@mui/icons-material/Visibility';
-import { ChangeEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ChangeEvent, Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { MemoryEntity } from 'main/sentient-sims/db/entities/MemoryEntity';
 import log from 'electron-log';
 import { DeleteMemoryRequest } from 'main/sentient-sims/models/GetMemoryRequest';
@@ -10,8 +10,9 @@ import SportsEsportsOutlinedIcon from '@mui/icons-material/SportsEsportsOutlined
 import AutoStoriesOutlinedIcon from '@mui/icons-material/AutoStoriesOutlined';
 import EditNoteIcon from '@mui/icons-material/EditNote';
 import AppCard from './AppCard';
-import { dayHeading, simDays } from './memoryDays';
+import { ALL_FOLDED, ALL_OPEN, FoldedDays, groupByDay, isFolded, startDay, toggleDay } from './memoryDays';
 import { EmptyState } from './components/EmptyState';
+import { MemoryDay } from './components/MemoryDay';
 import { MemoryEditInput } from './components/MemoryEditInput';
 import { MemoryFilterBar } from './components/MemoryFilterBar';
 import { SimOption, toSimOptions } from './components/SimPicker';
@@ -125,6 +126,10 @@ export default function MemoriesPage() {
   const [loadingOlder, setLoadingOlder] = useState(false);
   // The Sim day it is now
   const [today, setToday] = useState<number | undefined>();
+  const todayRef = useRef<number | undefined>(undefined);
+  const [foldedDays, setFoldedDays] = useState<FoldedDays>(ALL_OPEN);
+  // The day just folded or opened
+  const toggledSectionRef = useRef<HTMLElement | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   // The list's height before older memories went in above the ones being read
   const heightBeforeOlderRef = useRef<number | undefined>(undefined);
@@ -263,6 +268,8 @@ export default function MemoriesPage() {
   const changeSearch = useCallback(
     (text: string) => {
       setSearch(text);
+      // What the search finds is not left inside a folded day
+      setFoldedDays(ALL_OPEN);
       clearTimeout(searchTimerRef.current);
       searchTimerRef.current = setTimeout(() => {
         filterRef.current = { ...filterRef.current, search: text };
@@ -348,6 +355,7 @@ export default function MemoriesPage() {
     client.memories
       .getToday()
       .then(({ game_day }) => {
+        todayRef.current = game_day;
         setToday(game_day);
         return game_day;
       })
@@ -358,7 +366,10 @@ export default function MemoriesPage() {
 
   useEffect(() => {
     const removeListener = window.electron.onGameDayChanged((_event: any, gameDay: number) => {
+      const before = todayRef.current;
+      todayRef.current = gameDay;
       setToday(gameDay);
+      setFoldedDays((folded) => startDay(folded, gameDay, before));
     });
 
     return () => {
@@ -383,6 +394,16 @@ export default function MemoriesPage() {
       cardRef.current.scrollTop += cardRef.current.scrollHeight - before;
     }
   }, [memories]);
+
+  // Folding a day from the middle of it leaves its heading where the reader is
+  useLayoutEffect(() => {
+    const card = cardRef.current;
+    const section = toggledSectionRef.current;
+    toggledSectionRef.current = null;
+    if (card && section) {
+      card.scrollTop -= Math.max(0, card.getBoundingClientRect().top - section.getBoundingClientRect().top);
+    }
+  }, [foldedDays]);
 
   useEffect(() => {
     if (heightBeforeOlderRef.current !== undefined) {
@@ -412,6 +433,7 @@ export default function MemoriesPage() {
   useEffect(() => {
     const removeListener = window.electron.onDatabaseLoaded(() => {
       closeEditor();
+      setFoldedDays(ALL_OPEN);
       getMemories();
       getSims();
       getToday();
@@ -578,65 +600,55 @@ export default function MemoriesPage() {
     );
   }
 
-  const renderText: any[] = [];
-  const days = simDays(memories);
-  let headingAbove: string | undefined;
+  const days = groupByDay(memories, today);
+  const foldableDays = days.filter((day) => day.heading);
 
-  memories.forEach((memory, index) => {
+  const memoryRow = (memory: MemoryEntity, index: number) => {
     // A content-less memory is served with its observation/pre_action as content so the
     // in-game window can render it, so drop the repeat instead of printing it twice
     const body = [memory.observation, memory.action, memory.content]
       .filter((m, i, all) => m && all.indexOf(m) === i)
       .join('\n');
     const tag = memoryNameTag(memory, body);
-    // Memories without a day need a heading only where they would read as part of the day above
-    const heading = dayHeading(days[index], today) ?? (headingAbove && 'Day unknown');
-    if (heading !== headingAbove) {
-      headingAbove = heading;
-      renderText.push(
+    return (
+      <Fragment key={memory.id ?? index}>
         <Typography
-          component="h3"
-          variant="subtitle1"
-          sx={{
-            position: 'sticky',
-            top: 0,
-            zIndex: 1,
-            // Edge to edge over the card's padding
-            marginX: -2,
-            marginBottom: 1.5,
-            paddingX: 2,
-            paddingY: 0.75,
-            fontWeight: 700,
-            color: 'primary.light',
-            // The tint lies over a solid color, so the memories do not show through
-            backgroundColor: 'background.paper',
-            backgroundImage: (theme) =>
-              `linear-gradient(${theme.palette.primary.main}40, ${theme.palette.primary.main}40)`,
-            borderLeft: 4,
-            borderColor: 'primary.main',
+          variant="body2"
+          onClick={() => {
+            handleSetSelectedMemory(index);
           }}
+          className="hoverHighlightTypography"
         >
-          {heading}
-        </Typography>,
-      );
-    }
-    renderText.push(
-      <Typography
-        variant="body2"
-        onClick={() => {
-          handleSetSelectedMemory(index);
-        }}
-        className="hoverHighlightTypography"
-      >
-        {tag ? (
-          <Typography component="span" variant="body2" sx={{ color: 'text.secondary', marginRight: 0.5 }}>
-            {tag}
-          </Typography>
-        ) : null}
-        {body}
-      </Typography>,
+          {tag ? (
+            <Typography component="span" variant="body2" sx={{ color: 'text.secondary', marginRight: 0.5 }}>
+              {tag}
+            </Typography>
+          ) : null}
+          {body}
+        </Typography>
+        <Typography> </Typography>
+      </Fragment>
     );
-    renderText.push(<Typography> </Typography>);
+  };
+
+  const dayList = days.map((day, i) => {
+    // The oldest day on the page may go on in the older memories
+    const more = i === 0 && hasOlder ? '+' : '';
+    const single = day.memories.length === 1 && !more;
+    return (
+      <MemoryDay
+        key={`${day.key} ${days.slice(0, i).filter((other) => other.key === day.key).length}`}
+        heading={day.heading}
+        count={`${day.memories.length}${more} ${single ? 'memory' : 'memories'}`}
+        folded={isFolded(foldedDays, day.key)}
+        onToggle={(section) => {
+          toggledSectionRef.current = section;
+          setFoldedDays((folded) => toggleDay(folded, day.key));
+        }}
+      >
+        {day.memories.map(({ memory, index }) => memoryRow(memory, index))}
+      </MemoryDay>
+    );
   });
 
   let editMemoryBox;
@@ -766,6 +778,12 @@ export default function MemoriesPage() {
           onSearch={changeSearch}
           kinds={kinds}
           onKinds={changeKinds}
+          allDaysFolded={
+            foldableDays.length > 0 ? foldableDays.every((day) => isFolded(foldedDays, day.key)) : undefined
+          }
+          onFoldAllDays={(folded) => {
+            setFoldedDays(folded ? ALL_FOLDED : ALL_OPEN);
+          }}
         />
       ) : null}
       {memories.length > 0 ? (
@@ -806,7 +824,7 @@ export default function MemoriesPage() {
                 That&apos;s all of them
               </Typography>
             ) : null}
-            {renderText}
+            {dayList}
           </CardContent>
         </Card>
       ) : (

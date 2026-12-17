@@ -106,6 +106,7 @@ vi.mock('@mui/material', async () => {
       'Autocomplete',
       'Box',
       'Button',
+      'ButtonBase',
       'Card',
       'CardActions',
       'CardContent',
@@ -134,6 +135,7 @@ vi.mock('@mui/icons-material/Visibility', () => ({ default: () => null }));
 vi.mock('@mui/icons-material/SportsEsportsOutlined', () => ({ default: () => null }));
 vi.mock('@mui/icons-material/AutoStoriesOutlined', () => ({ default: () => null }));
 vi.mock('@mui/icons-material/EditNote', () => ({ default: () => null }));
+vi.mock('@mui/icons-material/ExpandMore', () => ({ default: () => null }));
 
 const OUTCOME_NOTE =
   "Marisol Vega tried 'take_shower' and it was canceled (<EnqueueResult: Bills: utility is shut off.>).";
@@ -706,14 +708,24 @@ describe('Memories page Sim picker', () => {
       backend.ctx?.simStateCache.ingest({ type: 'state_report', seq: day, lot: { clock: { absolute_day: day } } });
     };
 
+    const headings = () => page().findAll((node) => node.props['aria-expanded'] !== undefined);
+    const headingText = (node: ReactTestInstance) => String((node.props.children as unknown[])[1]);
+    const heading = (text: string) => headings().find((node) => headingText(node) === text);
+    const counts = () =>
+      headings().map(
+        (node) => ((node.props.children as unknown[])[2] as { props: { children: string } }).props.children,
+      );
+
     // The headings and the memories, from top to bottom
     function lines(): string[] {
       return page()
-        .findAll((node) => node.props.component === 'h3' || node.props.className === 'hoverHighlightTypography')
+        .findAll(
+          (node) => node.props['aria-expanded'] !== undefined || node.props.className === 'hoverHighlightTypography',
+        )
         .map((node) =>
-          node.props.component === 'h3'
-            ? `# ${String(node.props.children)}`
-            : ((node.props.children as unknown[])[1] as string),
+          node.props['aria-expanded'] === undefined
+            ? ((node.props.children as unknown[])[1] as string)
+            : `# ${headingText(node)}`,
         );
     }
 
@@ -782,6 +794,71 @@ describe('Memories page Sim picker', () => {
       await push('onMemoryEdited', edited);
 
       expect(lines().slice(0, 2)).toEqual(['# Yesterday', 'Marisol plants an orange tree.']);
+    });
+
+    it('folds a day away and opens it again', async () => {
+      expect(counts()).toEqual(['2 memories', '1 memory']);
+
+      await click(heading('Yesterday'));
+      expect(lines()).toEqual(['# Yesterday', '# Today', 'Marisol finds the first lemon.']);
+      expect(heading('Yesterday')?.props['aria-expanded']).toBe(false);
+      expect(counts()).toEqual(['2 memories', '1 memory']);
+
+      await click(heading('Yesterday'));
+      expect(lines()).toHaveLength(5);
+    });
+
+    it('opens the memory that was clicked when a day above it is folded', async () => {
+      await click(heading('Yesterday'));
+      await click(listRows()[0]);
+
+      expect(editorField('Content')?.props.value).toBe('Marisol finds the first lemon.');
+    });
+
+    it('folds all days with one button, and opens them all', async () => {
+      await click(button('Collapse all days'));
+      expect(lines()).toEqual(['# Yesterday', '# Today']);
+
+      await click(heading('Today'));
+      expect(lines()).toEqual(['# Yesterday', '# Today', 'Marisol finds the first lemon.']);
+
+      await click(button('Collapse all days'));
+      await click(button('Open all days'));
+      expect(lines()).toHaveLength(5);
+    });
+
+    it('keeps the days folded or open when the game reaches the next day', async () => {
+      await click(button('Collapse all days'));
+      await click(heading('Today'));
+      reachDay(42);
+      await push('onGameDayChanged', 42);
+      await push('onNewMemoryAdded', remember('Julio makes lemonade.', JULIO));
+
+      expect(lines()).toEqual([
+        '# 2 days ago',
+        '# Yesterday',
+        'Marisol finds the first lemon.',
+        '# Today',
+        'Julio makes lemonade.',
+      ]);
+    });
+
+    it('counts a new memory in a folded day without opening it', async () => {
+      await click(heading('Today'));
+      await push('onNewMemoryAdded', remember('Julio makes lemonade.', JULIO));
+
+      expect(lines().at(-1)).toBe('# Today');
+      expect(counts()).toEqual(['2 memories', '2 memories']);
+    });
+
+    it('opens the days for a search, and keeps them folded for a Sim', async () => {
+      await click(button('Collapse all days'));
+      await pick('Julio Brewer');
+      expect(lines()).toEqual(['# Yesterday']);
+
+      await type(editorField('Search memories'), 'lemon');
+      await wait(300);
+      expect(lines()).toEqual(['# Yesterday', 'Julio waters the lemon tree.']);
     });
   });
 
