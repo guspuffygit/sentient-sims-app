@@ -229,11 +229,19 @@ export function groupFacts<F extends GroupableFact>(input: {
     const death = one(FactPredicate.DEATH_TYPE);
     add('Status', death ? `ghost (${factValueWords(FactPredicate.DEATH_TYPE, death)})` : 'ghost', FactPredicate.ALIVE);
   }
-  const household = one(FactPredicate.HOUSEHOLD);
-  if (household) {
-    add('Household', household, FactPredicate.HOUSEHOLD);
-  }
   add('Home', one(FactPredicate.HOME), FactPredicate.HOME);
+  // Who lives there, by name. The household's own name is a Manage Worlds label that says
+  // nothing a player needs here.
+  const housemates = [
+    ...new Set(
+      current
+        .filter((fact) => fact.predicate === FactPredicate.HOUSEHOLD_MEMBER && fact.objectSimId)
+        .map((fact) => factLabel(fact, names, species)),
+    ),
+  ];
+  if (housemates.length > 0) {
+    add('Household Members', housemates.join(', '), FactPredicate.HOUSEHOLD_MEMBER);
+  }
   const job = one(FactPredicate.JOB);
   if (job) {
     // "Line Cook (Culinary, level 4)" with the game's title (mod 2026-10-31+); else
@@ -358,8 +366,8 @@ export function groupFacts<F extends GroupableFact>(input: {
       case FactPredicate.HOUSEHOLD:
       case FactPredicate.HOME:
       case FactPredicate.JOB_TITLE:
-        // The aspiration, the household's name, its home and the job title are on the
-        // summary line; the household category is who lives there
+        // The aspiration, the home and the job title are on the summary line and the
+        // household's name is shown nowhere; the household category is who lives there
         break;
       case FactPredicate.HOUSEHOLD_MEMBER:
       case FactPredicate.PET:
