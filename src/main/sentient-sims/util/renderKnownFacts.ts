@@ -252,7 +252,7 @@ function householdLine(facts: RenderableFact[], names: Record<string, string | u
   if (members.length > 0) {
     return `you live with ${joinWords(members, 'and')}`;
   }
-  // A household with no other people: alone, or alone with pets (the pets line says so)
+  // Nobody else in the household. With a pet there, the pets line stands on its own.
   if (hasHousehold && pets.size === 0) {
     return 'you live alone';
   }
