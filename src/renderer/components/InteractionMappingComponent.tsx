@@ -1,4 +1,18 @@
-import { Box, Button, Chip, Divider, Modal, TextField, Tooltip, Typography } from '@mui/material';
+import {
+  Box,
+  Button,
+  Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogContentText,
+  DialogTitle,
+  Divider,
+  Modal,
+  TextField,
+  Tooltip,
+  Typography,
+} from '@mui/material';
 import { IpcRendererEvent } from 'electron';
 import {
   ActorMapping,
@@ -19,6 +33,9 @@ import SpaceBetweenDiv from './SpaceBetweenDiv';
 import { SentientSimsAppClient } from 'main/sentient-sims/clients/SentientSimsAppClient';
 import { MappingReview } from 'main/sentient-sims/models/MappingReview';
 import { MappingReviewPanel } from './MappingReviewPanel';
+import { Membership } from 'main/sentient-sims/wrappers/Membership';
+import { useAuth } from 'renderer/providers/AuthProvider';
+import { useSnackBar } from 'renderer/providers/SnackBarProvider';
 
 type SimMappingRowProperties = {
   sentientSim: SentientSim;
@@ -205,6 +222,15 @@ export function InteractionMappingComponent() {
   const [reviewLoading, setReviewLoading] = useState(false);
   // Which review is current, so one that lands after Edit or Cancel is dropped
   const reviewRunRef = useRef(0);
+  const [namesFromSave, setNamesFromSave] = useState<string[]>([]);
+  const [heldSaveToMemory, setHeldSaveToMemory] = useState(false);
+  const { showMessage } = useSnackBar();
+  const { userAttributes } = useAuth();
+
+  const isMapper = new Membership(userAttributes).isMapper();
+  const popupOpen = !!event;
+  // Stand-in offers already shown, so a cancelled one stays quiet until the app restarts
+  const offeredStandInsRef = useRef(new Set<string>());
 
   const clearReview = useCallback(() => {
     reviewRunRef.current += 1;
@@ -215,6 +241,7 @@ export function InteractionMappingComponent() {
   const onClose = useCallback(() => {
     clearReview();
     setTestResults([]);
+    setNamesFromSave([]);
     setEvent(null);
     setInput('');
     setLoading(false);
@@ -222,7 +249,16 @@ export function InteractionMappingComponent() {
 
   useEffect(() => {
     const removeListener = window.electron.onMapInteraction(
-      (_event: IpcRendererEvent, interactionEvent: InteractionMappingEvent) => {
+      (_event: IpcRendererEvent, receivedEvent: InteractionMappingEvent) => {
+        const { stand_in: standIn, ...interactionEvent } = receivedEvent;
+        if (standIn) {
+          const offered = offeredStandInsRef.current;
+          if (!isMapper || popupOpen || offered.has(interactionEvent.interaction_name)) {
+            return;
+          }
+          offered.add(interactionEvent.interaction_name);
+        }
+
         onClose();
         setEvent(interactionEvent);
 
@@ -243,7 +279,7 @@ export function InteractionMappingComponent() {
     return () => {
       removeListener();
     };
-  }, [onClose]);
+  }, [onClose, isMapper, popupOpen]);
 
   function add(piece: string) {
     // TODO: Input at cursor location instead of the end if the cursor is within the text box
@@ -282,7 +318,7 @@ export function InteractionMappingComponent() {
     getMappingStringErrorPairs(event?.sentient_sims),
   );
 
-  async function handleSave(saveToMemory: boolean) {
+  async function handleSave(saveToMemory: boolean, force = false) {
     if (!event) {
       return;
     }
@@ -295,20 +331,41 @@ export function InteractionMappingComponent() {
       getMappingStringErrorPairs(event.sentient_sims),
     );
 
-    const interaction: InteractionDTO = {
+    const interaction: InteractionDTO & { force?: boolean } = {
       name: event.interaction_name,
       event,
       action: formattedOutput.actionString,
       ignored: false,
+      ...(force ? { force: true } : {}),
     };
 
     try {
-      await fetch(`${appApiUrl}/interactions`, {
+      const response = await fetch(`${appApiUrl}/interactions`, {
         method: 'POST',
         body: JSON.stringify(interaction),
         headers: { 'Content-Type': 'application/json' },
       });
+      // Held back because the text names somebody in this save. Nothing was published:
+      // show who, and let it through only on a second, deliberate press.
+      if (response.status === 422) {
+        const refusal = (await response.json()) as { names?: string[] };
+        setHeldSaveToMemory(saveToMemory);
+        setNamesFromSave(refusal.names?.length ? refusal.names : ['a name from your save']);
+        setLoading(false);
+        return;
+      }
+      if (!response.ok) {
+        throw new Error(`Request failed with status ${response.status}`);
+      }
+      showMessage(`Saved online: ${event.interaction_name}`, 'success');
+    } catch (error) {
+      showMessage(`Failed to save online: ${event.interaction_name}`, 'error');
+      log.error(`Error saving interaction online: ${event.interaction_name}`, error);
+      setLoading(false);
+      return;
+    }
 
+    try {
       if (!testResults[0].memory) {
         throw Error('No test results present when saving interaction');
       }
@@ -353,13 +410,20 @@ export function InteractionMappingComponent() {
     };
 
     try {
-      await fetch(`${appApiUrl}/interactions/save-locally`, {
+      const response = await fetch(`${appApiUrl}/interactions/save-locally`, {
         method: 'POST',
         body: JSON.stringify(interaction),
         headers: { 'Content-Type': 'application/json' },
       });
+      if (!response.ok) {
+        throw new Error(`Request failed with status ${response.status}`);
+      }
+      showMessage(`Saved locally: ${interaction.name}`, 'success');
     } catch (error) {
-      log.error('Error saving interaction locally:', error);
+      showMessage(`Failed to save locally: ${interaction.name}`, 'error');
+      log.error(`Error saving interaction locally: ${interaction.name}`, error);
+      setLoading(false);
+      return;
     }
 
     setLoading(false);
@@ -514,113 +578,156 @@ export function InteractionMappingComponent() {
   }
 
   return (
-    <Modal open={!!event} onClose={onClose}>
-      <Box
-        sx={{
-          position: 'absolute',
-          top: '50%',
-          left: '50%',
-          transform: 'translate(-50%, -50%)',
-          width: 1000,
-          maxWidth: '95vw',
-          maxHeight: '90vh',
-          overflowY: 'auto',
-          bgcolor: 'background.paper',
-          boxShadow: 24,
-          p: 4,
+    <>
+      <Modal open={!!event} onClose={onClose}>
+        <Box
+          sx={{
+            position: 'absolute',
+            top: '50%',
+            left: '50%',
+            transform: 'translate(-50%, -50%)',
+            width: 1000,
+            maxWidth: '95vw',
+            maxHeight: '90vh',
+            overflowY: 'auto',
+            bgcolor: 'background.paper',
+            boxShadow: 24,
+            p: 4,
+          }}
+        >
+          <Typography>Interaction Name: {event?.interaction_name}</Typography>
+          <Divider sx={{ marginTop: 1, marginBottom: 1 }} />
+          {testOutcome}
+          <Divider sx={{ marginTop: 1, marginBottom: 2 }} />
+          <Box>
+            <SpaceBetweenDiv>
+              <div>
+                {testResults.length > 0 ? (
+                  <div>
+                    <Tooltip title="This will save the interaction mapping, and add Test 1 to your Sims memories.">
+                      <Button
+                        loading={loading}
+                        color="secondary"
+                        variant="outlined"
+                        onClick={() => {
+                          void handleSave(true);
+                        }}
+                        sx={{ marginRight: 1 }}
+                      >
+                        Save + Add Memory
+                      </Button>
+                    </Tooltip>
+                    <Tooltip title="This will save interaction mapping localy">
+                      <Button
+                        loading={loading}
+                        color="primary"
+                        variant="contained"
+                        onClick={() => {
+                          void handleSaveLocally();
+                        }}
+                        sx={{ marginRight: 1 }}
+                      >
+                        Save Locally
+                      </Button>
+                    </Tooltip>
+                    <Tooltip title="This will save the interaction mapping without modifying Sims memories.">
+                      <Button
+                        loading={loading}
+                        color="secondary"
+                        variant="outlined"
+                        onClick={() => {
+                          void handleSave(false);
+                        }}
+                        sx={{ marginRight: 1 }}
+                      >
+                        Save
+                      </Button>
+                    </Tooltip>
+                    <Button
+                      loading={loading}
+                      color="secondary"
+                      variant="outlined"
+                      onClick={() => {
+                        clearReview();
+                        setTestResults([]);
+                      }}
+                    >
+                      Edit
+                    </Button>
+                  </div>
+                ) : (
+                  <div>
+                    <Button
+                      loading={loading}
+                      color="secondary"
+                      variant="outlined"
+                      onClick={() => {
+                        void handleTest();
+                      }}
+                      disabled={output.hasErrors}
+                      sx={{ marginRight: 1 }}
+                    >
+                      Test
+                    </Button>
+                  </div>
+                )}
+              </div>
+              <div>
+                <Button
+                  color="secondary"
+                  variant="outlined"
+                  onClick={() => {
+                    onClose();
+                  }}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </SpaceBetweenDiv>
+          </Box>
+        </Box>
+      </Modal>
+      <Dialog
+        open={namesFromSave.length > 0}
+        onClose={() => {
+          setNamesFromSave([]);
         }}
       >
-        <Typography>Interaction Name: {event?.interaction_name}</Typography>
-        <Divider sx={{ marginTop: 1, marginBottom: 1 }} />
-        {testOutcome}
-        <Divider sx={{ marginTop: 1, marginBottom: 2 }} />
-        <Box>
-          <SpaceBetweenDiv>
-            <div>
-              {testResults.length > 0 ? (
-                <div>
-                  <Tooltip title="This will save the interaction mapping, and add Test 1 to your Sims memories.">
-                    <Button
-                      loading={loading}
-                      color="secondary"
-                      variant="outlined"
-                      onClick={() => {
-                        void handleSave(true);
-                      }}
-                      sx={{ marginRight: 1 }}
-                    >
-                      Save + Add Memory
-                    </Button>
-                  </Tooltip>
-                  <Tooltip title="This will save interaction mapping localy">
-                    <Button
-                      loading={loading}
-                      color="primary"
-                      variant="contained"
-                      onClick={() => {
-                        void handleSaveLocally();
-                      }}
-                      sx={{ marginRight: 1 }}
-                    >
-                      Save Locally
-                    </Button>
-                  </Tooltip>
-                  <Tooltip title="This will save the interaction mapping without modifying Sims memories.">
-                    <Button
-                      loading={loading}
-                      color="secondary"
-                      variant="outlined"
-                      onClick={() => {
-                        void handleSave(false);
-                      }}
-                      sx={{ marginRight: 1 }}
-                    >
-                      Save
-                    </Button>
-                  </Tooltip>
-                  <Button
-                    loading={loading}
-                    color="secondary"
-                    variant="outlined"
-                    onClick={() => {
-                      clearReview();
-                      setTestResults([]);
-                    }}
-                  >
-                    Edit
-                  </Button>
-                </div>
-              ) : (
-                <div>
-                  <Button
-                    loading={loading}
-                    color="secondary"
-                    variant="outlined"
-                    onClick={() => {
-                      void handleTest();
-                    }}
-                    disabled={output.hasErrors}
-                    sx={{ marginRight: 1 }}
-                  >
-                    Test
-                  </Button>
-                </div>
-              )}
-            </div>
-            <div>
-              <Button
-                color="secondary"
-                variant="outlined"
-                onClick={() => {
-                  onClose();
-                }}
-              >
-                Cancel
-              </Button>
-            </div>
-          </SpaceBetweenDiv>
-        </Box>
-      </Box>
-    </Modal>
+        <DialogTitle>This text names somebody in your save</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            {namesFromSave.length === 1
+              ? `"${namesFromSave[0]}" is a name from your save.`
+              : `${namesFromSave.map((name) => `"${name}"`).join(', ')} are names from your save.`}{' '}
+            An online mapping is shared with everyone who uses the mod, and nobody else has a sim by that name - they
+            would read your sim's name in their own game.
+          </DialogContentText>
+          <DialogContentText sx={{ mt: 1 }}>
+            Nothing has been published. Press Edit and use the sim buttons where the names are, then save again, or
+            publish anyway if the word really is meant to be there.
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button
+            variant="contained"
+            onClick={() => {
+              setNamesFromSave([]);
+            }}
+          >
+            Let me fix it
+          </Button>
+          <Button
+            color="warning"
+            loading={loading}
+            onClick={() => {
+              setNamesFromSave([]);
+              void handleSave(heldSaveToMemory, true);
+            }}
+          >
+            Publish anyway
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </>
   );
 }

@@ -935,6 +935,7 @@ ${factsBlock}
           event.interaction_display_name,
           synthesized.pre_actions[0],
         );
+        this.offerStandInMapping(event, synthesized.pre_actions[0]);
         description = synthesized;
       } else {
         return { result: { status: InteractionEventStatus.UNMAPPED_INTERACTION } };
@@ -3574,6 +3575,22 @@ Write me a buff description based on the conversation so that ${buffRequest.name
       return models;
     }
     return models.filter((model) => !(model.name in retiredSentientSimsAIModels));
+  }
+
+  // The scene runs on the stand-in line, so the mod never hears UNMAPPED_INTERACTION and
+  // never asks for the mapping popup. The renderer shows this one to mappers only.
+  private offerStandInMapping(event: InteractionEvent, standIn: string) {
+    if (!this.ctx.settings.mappingNotificationEnabled || event.sentient_sims.length > 2) {
+      return;
+    }
+    const mappingEvent: InteractionMappingEvent = {
+      ...event,
+      event_type: SSEventType.INTERACTION_MAPPING,
+      status: InteractionEventStatus.UNMAPPED_INTERACTION,
+      testing_action: standIn,
+      stand_in: true,
+    };
+    notifyMapInteraction(mappingEvent);
   }
 
   async handleInteractionMapping(event: InteractionMappingEvent) {

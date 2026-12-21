@@ -145,6 +145,9 @@ export type InteractionEvent = SSEvent & {
 
 export type InteractionMappingEvent = InteractionEvent & {
   status: InteractionEventStatus;
+  // The app offered this mapping itself, while the scene ran on the stand-in line in
+  // testing_action. Absent when the player asked for the popup from the game.
+  stand_in?: boolean;
 };
 
 export type DoSomethingInteractionEvent = SSEvent & {
