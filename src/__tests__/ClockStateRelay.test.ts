@@ -34,7 +34,8 @@ const simStateCache = new SimStateCache();
 const sceneRepeatGuard = { reset: () => undefined };
 // The Wicked Whims patter hears the clock and the disconnect
 const wwPatter = { reset: vi.fn(), clockChanged: vi.fn() };
-const ctx = { settings, simStateCache, sceneRepeatGuard, tiers: [], wwPatter } as unknown as ApiContext;
+const gameSigning = { ensureSignedAfterGameCloses: vi.fn(() => Promise.resolve()) };
+const ctx = { settings, simStateCache, sceneRepeatGuard, tiers: [], wwPatter, gameSigning } as unknown as ApiContext;
 
 startWebSocketServer(ctx);
 const modServer = (servers as FakeServer[]).find((server) => server.options.port === modWebsocketPort);
@@ -108,6 +109,12 @@ describe('clock state relay', () => {
     wwPatter.reset.mockClear();
     connectMod().emit('close');
     expect(wwPatter.reset).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks the game signature again when the mod disconnects', () => {
+    gameSigning.ensureSignedAfterGameCloses.mockClear();
+    connectMod().emit('close');
+    expect(gameSigning.ensureSignedAfterGameCloses).toHaveBeenCalledTimes(1);
   });
 
   it('applies the pause the game is already in when the setting is switched on', () => {

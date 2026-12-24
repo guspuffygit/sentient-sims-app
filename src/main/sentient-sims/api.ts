@@ -44,6 +44,8 @@ export function runApi(ctx: ApiContext) {
 
   expressApp.post('/update/mod', ctx.controller.update.updateMod);
   expressApp.get('/update/game-running', ctx.controller.update.gameRunning);
+  expressApp.get('/update/game-signing', ctx.controller.update.gameSigningStatus);
+  expressApp.post('/update/game-signing', ctx.controller.update.signGame);
 
   expressApp.get('/participants', ctx.controller.participants.getAllParticipants);
   expressApp.get('/participants/:participantId', ctx.controller.participants.getParticipant);

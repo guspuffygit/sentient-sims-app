@@ -27,6 +27,7 @@ import ConversationMoodletsSettingsComponent from './settings/ConversationMoodle
 import { AnimationMappingSettingsComponent } from './settings/AnimationMappingSettingsComponent';
 import { ModsDirectoryComponent } from './ModsDirectoryComponent';
 import { GameAppPathComponent } from './GameAppPathComponent';
+import { GameSigningWarning } from './GameSigningWarning';
 import { useAISettings } from './providers/AISettingsProvider';
 import VoiceSettingsComponent from './settings/VoiceSettingsComponent';
 import { useSetupWizard } from './providers/SetupWizardProvider';
@@ -120,6 +121,7 @@ export default function SettingsPage() {
             </Button>
           </Box>
           <TabPanel value={SettingsTabSelectionValue.Settings}>
+            <GameSigningWarning />
             <ModsDirectoryComponent />
             <Divider sx={{ marginTop: 2, marginBottom: 2 }} />
             <ProviderConfigsComponent capability="text" />

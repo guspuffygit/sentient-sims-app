@@ -158,6 +158,9 @@ export const startWebSocketServer = (ctx: ApiContext) => {
         type: 'mod',
         status: false,
       });
+      void ctx.gameSigning.ensureSignedAfterGameCloses().catch((err: unknown) => {
+        log.error('Failed to re-sign the game after it closed', err);
+      });
     });
 
     ws.on('error', (err) => {

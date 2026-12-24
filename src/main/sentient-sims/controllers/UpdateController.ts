@@ -27,6 +27,20 @@ export class UpdateController {
     res.json({ running: await isGameRunning() });
   };
 
+  gameSigningStatus = async (req: Request, res: Response) => {
+    res.json(await this.ctx.gameSigning.status());
+  };
+
+  // The Settings warning's retry. It leaves a running game alone
+  signGame = async (req: Request, res: Response) => {
+    try {
+      await this.ctx.gameSigning.ensureSigned();
+    } catch (err) {
+      log.error('Failed to re-sign the game on request', err);
+    }
+    res.json(await this.ctx.gameSigning.status());
+  };
+
   updateMod = async (req: Request, res: Response) => {
     const modUpdate = req.body as ModUpdate;
     try {
