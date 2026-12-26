@@ -18,11 +18,11 @@ export type MemoryEntity = {
   // V-4: renderer-only name tags (stripped from the mod-bound copy via toModMemory)
   participant_names?: string[];
   // Renderer-only too: the Sim day it was made on, from memory_index
-  game_day?: number;
+  game_day?: number | null;
 };
 
 // Raw memory row as read with safeIntegers() (all INTEGER columns arrive as bigint).
-export type MemoryRow = Omit<MemoryEntity, 'id' | 'location_id'> & {
+export type MemoryRow = Omit<MemoryEntity, 'id' | 'location_id' | 'game_day'> & {
   id: bigint;
   location_id: bigint;
 };
