@@ -69,3 +69,22 @@ export function withDisplayContent(memory: MemoryEntity): MemoryEntity {
     pre_action: memory.pre_action ? neutralizeMarkup(memory.pre_action) : memory.pre_action,
   };
 }
+
+const TEXT_FIELDS = ['pre_action', 'observation', 'content', 'action'] as const;
+
+// The mod leaves empty fields out of the request, and a text box may drop carriage returns
+function editorText(text?: string | null): string {
+  return (text ?? '').replace(/\r/g, '');
+}
+
+// An editor that was handed a display copy (withDisplayContent) sends every field back on
+// Save. A text field that still reads the way it was shown was not edited, so it keeps its
+// stored value; one that differs, or was emptied, is the player's edit.
+export function keepUntouchedText(edited: MemoryEntity, stored: MemoryEntity): MemoryEntity {
+  const shown = withDisplayContent(stored);
+  const kept = { ...stored, ...edited };
+  TEXT_FIELDS.forEach((field) => {
+    kept[field] = editorText(edited[field]) === editorText(shown[field]) ? stored[field] : edited[field];
+  });
+  return kept;
+}
