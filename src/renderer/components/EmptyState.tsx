@@ -5,9 +5,10 @@ type EmptyStateProps = {
   icon: ReactNode;
   title: string;
   description?: string;
+  action?: ReactNode;
 };
 
-export function EmptyState({ icon, title, description }: EmptyStateProps) {
+export function EmptyState({ icon, title, description, action }: EmptyStateProps) {
   return (
     <Card sx={{ marginBottom: 2 }}>
       <Box
@@ -43,6 +44,7 @@ export function EmptyState({ icon, title, description }: EmptyStateProps) {
             {description}
           </Typography>
         ) : null}
+        {action ? <Box sx={{ marginTop: 2 }}>{action}</Box> : null}
       </Box>
     </Card>
   );

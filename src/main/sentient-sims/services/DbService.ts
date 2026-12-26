@@ -139,6 +139,7 @@ export class DbService {
     }
 
     this.databaseSession = databaseSession;
+    this.ctx.simStateCache.clearGameDay();
 
     // The AI exchange log is persisted in this save (F4), so its ids have to continue above
     // the rows already stored there before anything new is recorded against it.

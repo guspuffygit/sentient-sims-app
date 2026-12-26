@@ -67,6 +67,7 @@ export function runApi(ctx: ApiContext) {
   expressApp.get('/paintings/:instanceId/texture', ctx.controller.paintings.getPaintingTexture);
   expressApp.get('/paintings/:instanceId/png', ctx.controller.paintings.getPaintingPng);
 
+  expressApp.get('/memories/today', ctx.controller.memories.getToday);
   expressApp.get('/memories/:memoryId', ctx.controller.memories.getMemory);
   expressApp.get('/memories', ctx.controller.memories.getMemories);
   expressApp.post('/memories/:memoryId', ctx.controller.memories.updateMemory);

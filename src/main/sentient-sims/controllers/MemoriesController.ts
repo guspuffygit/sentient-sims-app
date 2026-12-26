@@ -4,6 +4,7 @@ import { MemoryEntity } from '../db/entities/MemoryEntity';
 import { CreateMemoryRequest } from '../models/GetMemoryRequest';
 import { DatabaseNotLoadedError } from '../exceptions/DatabaseNotLoadedError';
 import { ApiContext } from '../services/ApiContext';
+import { MEMORY_KINDS, MemoryKind } from '../models/MemoryListQuery';
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -17,6 +18,15 @@ function excludedEventTypes(query: unknown): string[] {
     .flatMap((value) => value.split(','))
     .map((value) => value.trim())
     .filter((value) => value.length > 0);
+}
+
+function textParam(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
+function memoryKinds(value: unknown): MemoryKind[] {
+  const named = (textParam(value) ?? '').split(',');
+  return MEMORY_KINDS.filter((kind) => named.includes(kind));
 }
 
 export class MemoriesController {
@@ -39,9 +49,25 @@ export class MemoriesController {
     }
   };
 
+  getToday = (req: Request, res: Response) => {
+    try {
+      return res.json({ game_day: this.ctx.getToday() });
+    } catch (err) {
+      if (!(err instanceof DatabaseNotLoadedError)) {
+        log.error('Error getting the Sim day', err);
+      }
+      return res.json({ error: errorMessage(err) });
+    }
+  };
+
   getMemories = (req: Request, res: Response) => {
     try {
-      const result = this.ctx.memoryRepository.getMemories(excludedEventTypes(req.query.exclude_event_types));
+      const result = this.ctx.memoryRepository.getMemories(excludedEventTypes(req.query.exclude_event_types), {
+        participantId: textParam(req.query.participant_id),
+        search: textParam(req.query.search),
+        kinds: memoryKinds(req.query.kinds),
+        beforeId: textParam(req.query.before),
+      });
       return res.json(result);
     } catch (err) {
       if (err instanceof DatabaseNotLoadedError) {
