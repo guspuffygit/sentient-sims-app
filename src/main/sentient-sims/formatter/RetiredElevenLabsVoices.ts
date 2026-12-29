@@ -1,12 +1,9 @@
 export type RetiredElevenLabsVoice = {
   voiceId: string;
   name: string;
-  // Catalog voice that speaks in its place. Without one the id is sent as stored.
   replacedBy?: string;
 };
 
-// Voices the catalog used to cast. ElevenLabs withdrew its Default voices on December 31, 2026,
-// and the older premade ids already answer as other speakers.
 export const retiredElevenLabsVoices: RetiredElevenLabsVoice[] = [
   { voiceId: '21m00Tcm4TlvDq8ikWAM', name: 'Rachel' },
   { voiceId: 'AZnzlk1XvdvUeBnXmlld', name: 'Domi', replacedBy: 'WQP7cQUF5aAS6Axh5yaa' },

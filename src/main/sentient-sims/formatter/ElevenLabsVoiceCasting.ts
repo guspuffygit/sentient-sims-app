@@ -2,7 +2,6 @@ import { SentientSim } from '../models/SentientSim';
 import { bestVoicesForSim, CastableVoice } from './CastableVoice';
 import { hashString } from './VoiceAssignment';
 
-// ElevenLabs Infinity voices, the library voices ElevenLabs lists as replacements for its Default voices
 export const elevenLabsVoiceCatalog: CastableVoice[] = [
   { voiceId: 'OZ0L6eISlOejga3XjDFt', name: 'Talia', gender: 'female', age: 'young', tags: ['warm', 'soft', 'gentle'] },
   { voiceId: 'WQP7cQUF5aAS6Axh5yaa', name: 'Elara', gender: 'female', age: 'young', tags: ['confident', 'formal'] },
