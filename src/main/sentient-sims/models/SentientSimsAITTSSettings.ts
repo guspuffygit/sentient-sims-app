@@ -65,8 +65,8 @@ export enum SentientSimsAISpeechModel {
   ELEVEN_V4_TURBO = 'eleven_v4_turbo',
 }
 
-// Rachel, the first premade ElevenLabs voice
-export const DEFAULT_SENTIENT_SIMS_AI_ELEVENLABS_VOICE = '21m00Tcm4TlvDq8ikWAM';
+// Talia
+export const DEFAULT_SENTIENT_SIMS_AI_ELEVENLABS_VOICE = 'OZ0L6eISlOejga3XjDFt';
 
 export type SentientSimsAITTSSettings = {
   model: (string & {}) | SentientSimsAISpeechModel;

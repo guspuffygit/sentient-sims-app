@@ -56,7 +56,7 @@ export const defaultElevenLabsVoiceSettings: ElevenLabsVoiceSettings = {
 
 export const defaultElevenLabsTTSSettings: ElevenLabsTTSSettings = {
   model: ElevenLabsSpeechModel.ELEVEN_FLASH_V2_5,
-  voice: '21m00Tcm4TlvDq8ikWAM',
+  voice: 'OZ0L6eISlOejga3XjDFt',
   output_format: ElevenLabsOutputFormat.mp3_44100_128,
   voice_settings: defaultElevenLabsVoiceSettings,
 };

@@ -287,9 +287,8 @@ export const voiceInputMinAudioBytes = 1000;
 // Twitch !say defaults the settings schema needs in every build (the rest of the Twitch
 // constants are stream-only: util/twitchConstants.ts)
 export const defaultTwitchCommandWord = '!say';
-// Voice the app speaks viewer !ask questions with when none is configured (ElevenLabs
-// premade "Charlie": energetic, casual — distinct from the drama-cast sim voices)
-export const defaultTwitchChatVoiceId = 'IKne3meq5aSn9XLyUdCD';
+// Voice the app speaks viewer !ask questions with when none is configured (ElevenLabs "Baxter")
+export const defaultTwitchChatVoiceId = 'jSuBIjxMKhqIfb0wCK1F';
 
 // A sim's inner voice is only written down when the salience stage says the moment was
 // worth remembering. Every tick used to file its monologue as a row, which buried the

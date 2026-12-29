@@ -1,4 +1,5 @@
 import { DialogueLine } from '../formatter/PromptFormatter';
+import { currentElevenLabsVoiceId } from '../formatter/RetiredElevenLabsVoices';
 import { stripVoiceTags } from '../util/voiceTags';
 import {
   defaultElevenLabsVoiceSettings,
@@ -155,7 +156,7 @@ export function buildElevenLabsSpeechRequest(params: ElevenLabsLineRequestParams
   const withContext = supportsSpeechContext(settings.model);
 
   return {
-    url: `${endpoint}/text-to-speech/${voiceId}${stream ? '/stream' : ''}${timestamps ? '/with-timestamps' : ''}`,
+    url: `${endpoint}/text-to-speech/${currentElevenLabsVoiceId(voiceId)}${stream ? '/stream' : ''}${timestamps ? '/with-timestamps' : ''}`,
     headers: elevenLabsHeaders(apiKey),
     body: {
       text,
@@ -184,7 +185,7 @@ export function buildElevenLabsDialogueRequest(params: ElevenLabsLineRequestPara
     url: `${endpoint}/${path}?output_format=${encodeURIComponent(settings.output_format)}`,
     headers: elevenLabsHeaders(apiKey),
     body: {
-      inputs: [{ text, voice_id: voiceId }],
+      inputs: [{ text, voice_id: currentElevenLabsVoiceId(voiceId) }],
       model_id: settings.model,
       settings: { stability: 0, similarity: 0 },
       ...(previous ? { previous_text: previous } : {}),

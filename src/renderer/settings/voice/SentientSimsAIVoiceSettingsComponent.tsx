@@ -18,7 +18,7 @@ import {
 } from 'main/sentient-sims/models/SentientSimsAITTSSettings';
 import { VOICES } from 'renderer/kokoro/voices';
 import { elevenLabsVoiceCatalog } from 'main/sentient-sims/formatter/ElevenLabsVoiceCasting';
-import { elevenLabsCatalogVoiceLabel } from 'renderer/components/ElevenLabsCatalogSimVoiceSelect';
+import { elevenLabsCatalogVoiceLabel, elevenLabsVoiceName } from 'renderer/components/ElevenLabsCatalogSimVoiceSelect';
 import { TestVoiceButton } from 'renderer/components/VoiceTestButton';
 import { useTTS } from 'renderer/providers/AudioContextProvider';
 import { useMembership } from 'renderer/hooks/useMembership';
@@ -103,12 +103,20 @@ export function SentientSimsAIVoiceSettingsComponent() {
   );
 
   const voiceLabel = (voice: string) => {
-    if (isElevenLabs) return elevenLabsVoiceCatalog.find((v) => v.voiceId === voice)?.name ?? voice;
+    if (isElevenLabs) return elevenLabsVoiceName(voice);
     return voice in VOICES ? VOICES[voice].name : voice;
   };
 
   const voiceMenuItems: any[] = [];
   if (isElevenLabs) {
+    const selectedVoice: string | undefined = sentientsimsaiTtsSettings.value.voice[0];
+    if (selectedVoice && !elevenLabsVoiceCatalog.some((voice) => voice.voiceId === selectedVoice)) {
+      voiceMenuItems.push(
+        <MenuItem key={selectedVoice} value={selectedVoice}>
+          {elevenLabsVoiceName(selectedVoice)}
+        </MenuItem>,
+      );
+    }
     elevenLabsVoiceCatalog.forEach((voice) => {
       voiceMenuItems.push(
         <MenuItem key={voice.voiceId} value={voice.voiceId}>
