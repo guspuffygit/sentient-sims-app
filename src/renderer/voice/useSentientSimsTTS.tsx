@@ -15,6 +15,7 @@ import { axiosClient } from 'main/sentient-sims/clients/AxiosClient';
 import { SentenceTokenizeResponse } from 'main/sentient-sims/models/SentenceTokenizeResponse';
 import { SentenceTokenizeRequest } from 'main/sentient-sims/models/SentenceTokenizerRequest';
 import { DialogueLine } from 'main/sentient-sims/formatter/PromptFormatter';
+import { currentElevenLabsVoiceId } from 'main/sentient-sims/formatter/RetiredElevenLabsVoices';
 import { fetchSpeechAudio, SpeechFailure } from './fetchSpeechAudio';
 import { TTSHook } from './TTSHook';
 import { LineContext, SpeechAudioResult, useSpeechPlayback } from './useSpeechPlayback';
@@ -53,7 +54,7 @@ export function useSentientSimsTTS(): TTSHook {
         ? {
             model,
             input: text,
-            voice: voice[0],
+            voice: currentElevenLabsVoiceId(voice[0]),
             response_format: sentientSimsAITTSSettings.value.response_format,
             previous_text: dialogueContext(context?.previousText, 'previous'),
             next_text: dialogueContext(context?.nextText, 'next'),

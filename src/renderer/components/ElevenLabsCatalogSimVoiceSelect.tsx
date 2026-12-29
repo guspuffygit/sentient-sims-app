@@ -1,5 +1,6 @@
 import { Box, FormControl, FormHelperText, InputLabel, MenuItem, Select } from '@mui/material';
 import { elevenLabsVoiceCatalog } from 'main/sentient-sims/formatter/ElevenLabsVoiceCasting';
+import { retiredElevenLabsVoice } from 'main/sentient-sims/formatter/RetiredElevenLabsVoices';
 import { TestVoiceButton } from './VoiceTestButton';
 import { SimVoiceSelection } from './SimVoiceSelect';
 
@@ -14,14 +15,23 @@ const voiceById = new Map(elevenLabsVoiceCatalog.map((voice) => [voice.voiceId, 
 
 const ageWords = { child: 'child', young: 'young', middle: 'middle-aged', old: 'older' };
 
+export function elevenLabsVoiceName(voiceId: string): string {
+  const voice = voiceById.get(voiceId);
+  if (voice) return voice.name;
+  const retired = retiredElevenLabsVoice(voiceId);
+  if (!retired) return voiceId;
+  const replacement = retired.replacedBy ? voiceById.get(retired.replacedBy) : undefined;
+  return replacement ? `${retired.name} (retired, now ${replacement.name})` : `${retired.name} (retired)`;
+}
+
 export function elevenLabsCatalogVoiceLabel(voiceId: string): string {
   const voice = voiceById.get(voiceId);
-  if (!voice) return voiceId;
+  if (!voice) return elevenLabsVoiceName(voiceId);
   return `${voice.name} (${voice.gender === 'female' ? 'Female' : 'Male'}, ${ageWords[voice.age]}) : ${voice.tags.join(', ')}`;
 }
 
 /**
- * Picks which ElevenLabs premade voice a sim speaks with through Sentient Sims AI.
+ * Picks which ElevenLabs voice a sim speaks with through Sentient Sims AI.
  * The catalog is the app's own list, so no ElevenLabs key is needed. "Default" leaves
  * the sim to the automatic casting from age, gender and traits.
  */
@@ -47,11 +57,11 @@ export function ElevenLabsCatalogSimVoiceSelect({ voiceId, onChange }: ElevenLab
             onChange({ voiceId: value, voiceName: voiceById.get(value)?.name });
           }}
           renderValue={(value) =>
-            value === defaultVoiceValue ? 'Default (automatic casting)' : (voiceById.get(value)?.name ?? value)
+            value === defaultVoiceValue ? 'Default (automatic casting)' : elevenLabsVoiceName(value)
           }
         >
           <MenuItem value={defaultVoiceValue}>Default (automatic casting)</MenuItem>
-          {isUnknown ? <MenuItem value={selected}>{selected}</MenuItem> : null}
+          {isUnknown ? <MenuItem value={selected}>{elevenLabsVoiceName(selected)}</MenuItem> : null}
           {elevenLabsVoiceCatalog.map((voice) => (
             <MenuItem key={voice.voiceId} value={voice.voiceId}>
               {elevenLabsCatalogVoiceLabel(voice.voiceId)}
@@ -59,8 +69,8 @@ export function ElevenLabsCatalogSimVoiceSelect({ voiceId, onChange }: ElevenLab
           ))}
         </Select>
         <FormHelperText>
-          Empty casts a voice automatically from the sim&rsquo;s age, gender and traits. These are the ElevenLabs
-          premade voices, spoken through Sentient Sims AI.
+          Empty casts a voice automatically from the sim&rsquo;s age, gender and traits. These are ElevenLabs voices,
+          spoken through Sentient Sims AI.
         </FormHelperText>
       </FormControl>
       <Box sx={{ marginLeft: 1 }}>

@@ -27,8 +27,49 @@ import { buildElevenLabsVoiceRequest, toElevenLabsVoiceInfo } from 'main/sentien
 import { elevenLabsErrorMessage } from 'main/sentient-sims/clients/ElevenLabsError';
 import { DialogueLine } from 'main/sentient-sims/formatter/PromptFormatter';
 import { defaultElevenLabsEndpoint } from 'main/sentient-sims/constants';
+import { elevenLabsVoiceCatalog } from 'main/sentient-sims/formatter/ElevenLabsVoiceCasting';
+import {
+  currentElevenLabsVoiceId,
+  retiredElevenLabsVoices,
+} from 'main/sentient-sims/formatter/RetiredElevenLabsVoices';
 
 const rachelVoiceId = '21m00Tcm4TlvDq8ikWAM';
+
+describe('retired ElevenLabs voices', () => {
+  const catalogIds = new Set(elevenLabsVoiceCatalog.map((voice) => voice.voiceId));
+
+  it('replaces a retired voice only with a catalog voice', () => {
+    retiredElevenLabsVoices.forEach((voice) => {
+      expect(catalogIds.has(voice.voiceId)).toBe(false);
+      if (voice.replacedBy) {
+        expect(catalogIds.has(voice.replacedBy)).toBe(true);
+      }
+    });
+  });
+
+  it('leaves current and unknown voice ids alone', () => {
+    expect(currentElevenLabsVoiceId(rachelVoiceId)).toEqual(rachelVoiceId);
+    expect(currentElevenLabsVoiceId('myOwnClonedVoice')).toEqual('myOwnClonedVoice');
+    catalogIds.forEach((voiceId) => {
+      expect(currentElevenLabsVoiceId(voiceId)).toEqual(voiceId);
+    });
+  });
+
+  it('speaks a pinned Default voice as its replacement', () => {
+    const sarah = 'EXAVITQu4vr4xnSDxMaL';
+    const talia = 'OZ0L6eISlOejga3XjDFt';
+    const params = {
+      text: 'Hello.',
+      voiceId: sarah,
+      endpoint: defaultElevenLabsEndpoint,
+      apiKey: 'key',
+      settings: defaultElevenLabsTTSSettings,
+    };
+
+    expect(buildElevenLabsSpeechRequest(params).url).toEqual(`${defaultElevenLabsEndpoint}/text-to-speech/${talia}`);
+    expect(buildElevenLabsDialogueRequest(params).body.inputs[0].voice_id).toEqual(talia);
+  });
+});
 
 function settings(overrides?: Partial<ElevenLabsTTSSettings>): ElevenLabsTTSSettings {
   return { ...defaultElevenLabsTTSSettings, ...overrides };
